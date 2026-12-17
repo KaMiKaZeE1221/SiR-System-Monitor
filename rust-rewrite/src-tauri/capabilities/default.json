@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capabilities for the SiR Rust preview dashboard.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

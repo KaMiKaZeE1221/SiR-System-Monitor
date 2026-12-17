@@ -1,6 +1,27 @@
 # Changelog
 
-1.4.1 - 2026-11-22
+## 2.0.0-beta.1 - 2026-12-17 (pre-release, native Rust build)
+
+The first public beta of the native Rust rebuild. It is a separate app that sits beside the stable 1.4.x Electron build, uses far less memory, and runs no WebView2/Edge processes. It is published as a GitHub pre-release, so existing 1.4.x installs are not offered it automatically.
+
+### Added
+- Native Windows app built with Rust (`eframe`/`egui`), matching the Electron dashboard's look, themes, styles, layout presets, Summary mode, graphs, alerts, overlay, Fan Control, profiles, Web Monitor, Discord Rich Presence, tray, hotkeys, and settings workspaces. See [`rust-native/PARITY.md`](./rust-native/PARITY.md) for the item-by-item comparison.
+- Native NSIS installer (`SiR-System-Monitor-Native-Setup-<version>.exe`) with the bundled PawnIO 2.2.0 driver installer ticked by default.
+- **Import** and **Export** use the standard Windows file dialogs, and Import accepts backups exported from the Electron 1.4.x app directly (sensors, names, layouts, alerts, overlay, fan-control channels and Web Monitor settings carry over).
+- Browser View (Web Monitor page) now has its own layout under **Settings → Layout**, with its own preset, Custom card sizes and card order. In Custom, cards can be resized from the web page by dragging the green corner, and the sizes are saved in the app.
+- In-app updater that reads `latest.yml` from the newest GitHub release (the same file the Electron build uses), downloads the installer, verifies its SHA-512, and closes SiR cleanly (fans back to BIOS control) before running it. The native installer build now writes `latest.yml` beside the setup file.
+- Detailed readable logging to match the Electron build: collector state, per-group sensor counts, enhanced-sensor phases, slow reads, PresentMon state, setting changes, and app notices.
+
+### Changed
+- The Web Monitor serves the Electron build's own web page and follows the main app's theme, colours, fonts, style and layout.
+- The Web Monitor can bind to any address you type (LAN IPs, `0.0.0.0`, IPv6), at your own risk; a warning shows when it is reachable from other devices without an access token.
+- The overlay window resizes far less often (width grows in steps and only shrinks after values have stayed shorter for two seconds).
+
+### Fixed
+- Removed the border, rounded corners, drop shadow and 1 px top line Windows 11 drew around the transparent overlay.
+- Fixed two crashes when the settings panel or setup guide opened in a very small window.
+
+## 1.4.1 - 2026-11-22
 
 ### Changed
 - Kept the monitoring renderer scheduled when Windows powers off the display so sensor refreshes and fan-control safety leases continue without preventing normal interface animations from pausing when hidden.

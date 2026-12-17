@@ -2572,6 +2572,11 @@ select.detection-select:hover {
   padding: 0 2px;
 }
 
+.settings-path-note {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .settings-field-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

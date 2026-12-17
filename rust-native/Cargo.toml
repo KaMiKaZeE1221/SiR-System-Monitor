@@ -1,0 +1,50 @@
+[package]
+name = "sir-system-monitor-native"
+version = "2.0.0-beta.1"
+description = "SiR System Monitor native Rust desktop application"
+authors = ["SiR_KaMiKaZeE"]
+edition = "2024"
+rust-version = "1.95"
+
+[[bin]]
+name = "sir-system-monitor-native"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+discord-rich-presence = "1.1"
+tiny_http = "0.12"
+ureq = { version = "2.12", features = ["json"] }
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
+tray-icon = "0.28"
+global-hotkey = "0.11"
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_Security",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Controls",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging"
+] }
+rfd = "0.18.0"
+sha2 = "0.10"
+semver = "1.0"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+opt-level = 3
+panic = "abort"
+strip = true

@@ -1,0 +1,243 @@
+<!DOCTYPE html> <html lang="en"> <head> <meta charset="UTF-8"> <meta name="viewport" content="width=device-width,initial-scale=1"> <title>SiR Overlay</title> <style> :root {
+      --overlay-bg: rgba(0, 0, 0, 0.7);
+      --overlay-text: #e0e0e0;
+      --overlay-value: #ffffff;
+      --overlay-font: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      --overlay-weight: 500;
+      --overlay-radius: 14px;
+      --overlay-padding: 10px;
+      --overlay-gap: 10px;
+      --overlay-border: rgba(255,255,255,0.12);
+      --overlay-surface-alpha: 0.06;
+      --overlay-surface-border-alpha: 0.12;
+      --overlay-opacity: 0.7;
+      --overlay-blur: 18px;
+      --overlay-header-height: 28px;
+      --overlay-font-scale: 1;
+      --overlay-unit-scale: 1;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      min-width: 0;
+      font-family: var(--overlay-font);
+      color: var(--overlay-text);
+      background: transparent;
+      overflow: hidden;
+      user-select: none;
+    }
+    body {
+      display: flex;
+      align-items: flex-start;
+      justify-content: flex-start;
+      padding: 0;
+    }
+    .overlay-shell {
+      width: 360px;
+      max-width: none;
+      background: rgba(0, 0, 0, 0.0);
+      overflow: hidden;
+      display: inline-flex;
+      flex-direction: column;
+      min-width: 0;
+      font-family: var(--overlay-font);
+      font-weight: var(--overlay-weight);
+      border-radius: var(--overlay-radius);
+    }
+    .overlay-content {
+      padding: var(--overlay-padding);
+      background: var(--overlay-bg);
+      display: grid;
+      gap: var(--overlay-gap);
+      overflow-y: visible;
+      overflow-x: visible;
+      width: 100%;
+      box-sizing: border-box;
+      max-width: none;
+      border-radius: var(--overlay-radius);
+      border: 1px solid var(--overlay-border);
+    }
+    .overlay-shell.overlay-transparent-bg .overlay-content {
+      background: transparent !important;
+      border-color: transparent !important;
+      box-shadow: none !important;
+    }
+    .overlay-style-horizontal .overlay-content {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      overflow-y: visible;
+    }
+    .overlay-style-grouped-line .overlay-content {
+      background: var(--overlay-bg);
+      padding: 8px 10px 10px;
+    }
+    .overlay-item {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: 12px;
+      align-items: baseline;
+      font-size: calc(13px * var(--overlay-font-scale));
+      line-height: 1.2;
+      color: var(--overlay-text);
+      min-width: 0;
+      padding: 0;
+      border-radius: 0;
+      background: transparent;
+    }
+    .overlay-item-card {
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(255,255,255,var(--overlay-surface-alpha));
+      border: 1px solid rgba(255,255,255,var(--overlay-surface-border-alpha));
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,0.03);
+    }
+    .overlay-style-category .overlay-item {
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(255,255,255,calc(var(--overlay-surface-alpha) * 0.66));
+      border: 1px solid rgba(255,255,255,calc(var(--overlay-surface-border-alpha) * 0.66));
+      margin-bottom: 6px;
+    }
+    .overlay-style-category .overlay-item:last-child {
+      margin-bottom: 0;
+    }
+    .overlay-style-horizontal .overlay-item {
+      flex: 0 1 160px;
+      min-width: 160px;
+      padding: 10px 12px;
+      background: rgba(255,255,255,calc(var(--overlay-surface-alpha) * 0.83));
+      border: 1px solid rgba(255,255,255,calc(var(--overlay-surface-border-alpha) * 0.83));
+      border-radius: 12px;
+    }
+    .overlay-style-horizontal .overlay-item-card {
+      background: rgba(255,255,255,calc(var(--overlay-surface-alpha) * 1.2));
+    }
+    .overlay-item-alert-warning {
+      border-left: 2px solid #f7cf62;
+      padding-left: 8px;
+    }
+    .overlay-item-alert-critical {
+      border-left: 2px solid #ff6b6b;
+      padding-left: 8px;
+    }
+    .overlay-group {
+      display: grid;
+      gap: 6px;
+    }
+    .overlay-group-line {
+      display: grid;
+      grid-template-columns: max-content max-content;
+      column-gap: var(--overlay-gap);
+      row-gap: 4px;
+      align-items: baseline;
+      font-size: calc(12px * var(--overlay-font-scale));
+      padding: 0;
+      min-height: 24px;
+      overflow: visible;
+      min-width: 100%;
+      width: max-content;
+      max-width: none;
+      white-space: nowrap;
+    }
+    .overlay-group-title {
+      font-size: calc(11px * var(--overlay-font-scale));
+      font-weight: 700;
+      color: var(--overlay-text);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-right: 8px;
+      white-space: nowrap;
+      font-family: var(--overlay-font);
+    }
+    .overlay-group-values {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: baseline;
+      gap: max(4px, calc(var(--overlay-gap) * 0.35));
+      color: var(--overlay-value);
+      opacity: 0.95;
+      line-height: 1.3;
+      overflow: visible;
+      min-width: max-content;
+      width: max-content;
+      max-width: none;
+      font-family: var(--overlay-font);
+      grid-column: 2;
+      margin-left: 0;
+    }
+    .overlay-group-line-token {
+      display: inline-flex;
+      align-items: baseline;
+      white-space: nowrap;
+    }
+    .overlay-group-line-sep {
+      opacity: 0.6;
+      margin: 0 2px;
+    }
+    .overlay-group-line-item {
+      white-space: nowrap;
+      color: var(--overlay-value);
+      opacity: 0.95;
+      font-family: var(--overlay-font);
+      font-size: calc(12px * var(--overlay-unit-scale));
+    }
+    .overlay-group-line-item-alert-warning {
+      color: #f7cf62;
+      font-weight: 700;
+    }
+    .overlay-group-line-item-alert-critical {
+      color: #ff6b6b;
+      font-weight: 700;
+    }
+    .overlay-group-alert-warning .overlay-group-title {
+      color: #f7cf62;
+    }
+    .overlay-group-alert-critical .overlay-group-title {
+      color: #ff6b6b;
+    }
+
+    .overlay-group-category {
+      padding: 10px;
+      border-radius: 16px;
+      background: rgba(255,255,255,calc(var(--overlay-surface-alpha) * 0.83));
+      border: 1px solid rgba(255,255,255,calc(var(--overlay-surface-border-alpha) * 0.83));
+    }
+    .overlay-group-box {
+      padding: 8px 0;
+    }
+    .overlay-style-card .overlay-content {
+      padding: 14px;
+    }
+    .overlay-style-category .overlay-content {
+      padding: 14px;
+    }
+    .overlay-label {
+      flex: 1 1 auto;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      opacity: 0.92;
+    }
+    .overlay-value {
+      flex: 0 0 auto;
+      justify-self: end;
+      align-self: baseline;
+      font-weight: 700;
+      text-align: right;
+      white-space: nowrap;
+      color: var(--overlay-value);
+      font-size: calc(13px * var(--overlay-unit-scale));
+    }
+    .overlay-message {
+      color: var(--overlay-text);
+      opacity: 0.84;
+      font-size: calc(12px * var(--overlay-font-scale));
+    }
+    .font-small { --overlay-font-scale: 0.88; }
+    .font-medium { --overlay-font-scale: 1; }
+    .font-large { --overlay-font-scale: 1.18; }
+    .font-xlarge { --overlay-font-scale: 1.32; }
+    .font-xxlarge { --overlay-font-scale: 1.5; } </style> </head> <body> <div class="overlay-shell" id="overlayShell"> <div id="overlayContent" class="overlay-content"> <div id="overlayMessage" class="overlay-message">Waiting for sensor data…</div> </div> </div> <script src="rust-bridge.js"></script> <script src="overlay.js"></script> </body> </html> 

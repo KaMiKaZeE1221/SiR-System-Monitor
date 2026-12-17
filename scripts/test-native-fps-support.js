@@ -19,32 +19,66 @@ assert(
 );
 assert(
   readerSource.includes('--v1_metrics') &&
-    readerSource.includes('--no_track_gpu --no_track_input') &&
+    readerSource.includes('--v2_metrics') &&
+    readerSource.includes('--no_track_gpu --no_track_input --track_frame_type') &&
+    readerSource.includes('FrameGenerationProbeDurationMilliseconds') &&
+    readerSource.includes('FrameGenerationProbeIntervalMilliseconds') &&
+    readerSource.includes('RestartCaptureLocked(true)') &&
+    readerSource.includes('RestartCaptureLocked(false)') &&
+    readerSource.includes('GetHeldSnapshotLocked') &&
+    readerSource.includes('private const int RetryDelayMilliseconds = 1250') &&
+    readerSource.includes('private const int SnapshotHoldMilliseconds = 12000') &&
+    readerSource.includes('CaptureStallRecoveryMilliseconds') &&
+    readerSource.includes('CaptureRecoveryCooldownMilliseconds') &&
+    readerSource.includes('TryRecoverStalledCaptureLocked') &&
+    readerSource.includes('CompleteFrameGenerationProbeLocked') &&
+    readerSource.includes('FrameGenerationStateRetentionMilliseconds') &&
+    readerSource.includes('UpdateFrameGenerationStateLocked') &&
+    readerSource.includes('IsSiRProcess(foregroundProcessId)') &&
+    readerSource.includes('IsProcessAlive(_lastSnapshot.ProcessId)') &&
     readerSource.includes('DetectGpuAdapters()') &&
+    readerSource.includes('FrameType') &&
+    readerSource.includes('GeneratedFramesPerSecond') &&
+    readerSource.includes('IsGeneratedFrameType') &&
     readerSource.includes('MsBetweenDisplayChange') &&
     readerSource.includes('MsBetweenPresents') &&
     readerSource.includes('CleanupOrphanedTraceSessions') &&
+    readerSource.includes('LegacyGeneratedFramesSessionPrefix') &&
+    readerSource.includes('LegacyDiagnosticSessionNames') &&
+    readerSource.includes('SiRHeaderProbeV2') &&
     readerSource.includes('--stop_existing_session') &&
     readerSource.includes('GetForegroundProcessId()') &&
     readerSource.includes('_lastActiveProcessId') &&
     readerSource.includes('TrimSamples(swapChain, newestQpcMilliseconds - SampleRetentionMilliseconds)') &&
+    !readerSource.includes('FrameGenerationSessionPrefix') &&
+    !readerSource.includes('_frameGenerationProcess') &&
     !readerSource.includes('Stopwatch.GetTimestamp()'),
-  'The GPU-aware, recoverable foreground-process FPS selection path is incomplete.'
+  'The single-session adaptive FPS and frame-generation capture path is incomplete.'
 );
 assert(
   hostSource.includes('builtin_presentmon_fps') &&
     hostSource.includes('builtin_presentmon_frametime') &&
+    hostSource.includes('builtin_presentmon_generated_fps') &&
     hostSource.includes('nativeFpsRunning') &&
     hostSource.includes('nativeFpsGpuVendor') &&
     hostSource.includes('nativeFpsCaptureMethod') &&
-    hostSource.includes('nativeFpsRecoveredTraceSessions'),
+    hostSource.includes('nativeFpsCaptureRecoveries') &&
+    hostSource.includes('nativeFrameGenerationActive') &&
+    hostSource.includes('nativeFrameGenerationMethod') &&
+    hostSource.includes('nativeFrameGenerationTrackingRunning') &&
+    hostSource.includes('nativeFpsRecoveredTraceSessions') &&
+    hostSource.includes('BuildFrameGenerationSensorName') &&
+    hostSource.includes('"AFMF FPS"') &&
+    hostSource.includes('"XeSS-FG FPS"') &&
+    hostSource.includes('"DLSS Frame Generation FPS"') &&
+    hostSource.includes('snapshot.DisplayedFramesPerSecond'),
   'Native FPS sensors or GPU-aware diagnostics are missing from the native host.'
 );
 assert(
   htmlSource.includes('id="nativeFpsStatus"') &&
     htmlSource.includes('data-section-key="monitoring_sensor_sources"') &&
     !htmlSource.includes('<div class="settings-group-title">Data Sources</div>') &&
-    appSource.includes('Native FPS active'),
+    appSource.includes('FPS capture active'),
   'Native FPS runtime status is not exposed under Monitoring > Sensor Sources.'
 );
 

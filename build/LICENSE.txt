@@ -1,0 +1,14 @@
+SiR System Monitor
+Copyright (c) 2026 SiR System Monitor
+
+Please read this notice before installing.
+
+By continuing with this installer, you acknowledge and agree that:
+
+1. This software is provided "as is" without warranty of any kind, express or implied.
+2. You install and use this software at your own risk.
+3. Redistribution or repackaging of this software should only be done with permission from the copyright holder.
+4. Third-party components included with this application remain subject to their own licenses and notices.
+5. If you do not agree with these terms, cancel the installation now.
+
+These installer terms apply to this packaged build of SiR System Monitor.

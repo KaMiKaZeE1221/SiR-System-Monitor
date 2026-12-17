@@ -14,16 +14,36 @@ namespace SiR.SensorHost
     {
         public double FramesPerSecond;
         public double FrameTimeMilliseconds;
+        public double GeneratedFramesPerSecond;
+        public double DisplayedFramesPerSecond;
+        public bool FrameGenerationActive;
+        public string FrameGenerationMethod = "";
         public string Application = "";
         public int ProcessId;
     }
 
     internal sealed class PresentMonFpsReader : IDisposable
     {
-        private const int RetryDelayMilliseconds = 5000;
+        private const int RetryDelayMilliseconds = 1250;
         private const double SampleRetentionMilliseconds = 2500;
         private const double FpsWindowMilliseconds = 1200;
+        private const int FrameGenerationProbeDurationMilliseconds = 2500;
+        private const int FrameGenerationProbeIntervalMilliseconds = 30000;
+        private const int FrameGenerationStateRetentionMilliseconds = 45000;
+        private const int SnapshotHoldMilliseconds = 12000;
+        private const int CaptureStallRecoveryMilliseconds = 6000;
+        private const int CaptureRecoveryCooldownMilliseconds = 15000;
         private const string SessionPrefix = "SiRSystemMonitor_";
+        private const string LegacyGeneratedFramesSessionPrefix = "SiRFrameGeneration_";
+        private static readonly string[] LegacyDiagnosticSessionNames =
+        {
+            "SiRHeaderProbe",
+            "SiRHeaderProbeV2",
+            "SiRProbeBase",
+            "SiRProbeBuffered",
+            "SiRProbeVerification",
+            "SiRProbeV2Verification"
+        };
         private readonly object _sync = new object();
         private readonly string _executablePath;
         private readonly string _sessionName;
@@ -42,9 +62,17 @@ namespace SiR.SensorHost
             "systemsettings.exe",
             "sirsystemmonitor.exe",
             "sir system monitor.exe",
+            "sir-system-monitor-rust.exe",
             "electron.exe",
             "codex.exe",
             "discord.exe",
+            "chrome.exe",
+            "msedge.exe",
+            "firefox.exe",
+            "brave.exe",
+            "opera.exe",
+            "opera_gx.exe",
+            "vivaldi.exe",
             "steamwebhelper.exe",
             "epicgameslauncher.exe",
             "riotclientservices.exe",
@@ -60,7 +88,22 @@ namespace SiR.SensorHost
         private string _lastError = "";
         private string _lastWarning = "";
         private int _recoveredTraceSessions;
+        private long _capturedFrameCount;
         private bool _disposed;
+        private bool _frameGenerationProbeMode;
+        private DateTime _captureModeStartedUtc = DateTime.MinValue;
+        private DateTime _nextFrameGenerationProbeUtc = DateTime.MinValue;
+        private DateTime _lastFrameArrivalUtc = DateTime.MinValue;
+        private DateTime _lastCaptureRecoveryUtc = DateTime.MinValue;
+        private int _captureRecoveryCount;
+        private int _lastFrameGenerationProcessId;
+        private double _lastFrameGenerationRatio;
+        private string _lastFrameGenerationMethod = "";
+        private DateTime _lastFrameGenerationUtc = DateTime.MinValue;
+        private int _frameGenerationProbeObservedProcessId;
+        private bool _frameGenerationObservedInCurrentProbe;
+        private PresentMonFpsSnapshot _lastSnapshot;
+        private DateTime _lastSnapshotUtc = DateTime.MinValue;
 
         public PresentMonFpsReader()
         {
@@ -103,12 +146,46 @@ namespace SiR.SensorHost
 
         public string CaptureMethod
         {
-            get { return _gpuProfile.PreferDisplayedTiming ? "displayed frames" : "presented frames"; }
+            get
+            {
+                lock (_sync)
+                {
+                    return _frameGenerationProbeMode
+                        ? "PresentMon adaptive v2 frame-type capture"
+                        : "PresentMon v1 base FPS capture";
+                }
+            }
+        }
+
+        public bool IsFrameGenerationTrackingRunning
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return _frameGenerationProbeMode && _process != null && !_process.HasExited;
+                }
+            }
+        }
+
+        public string FrameGenerationError
+        {
+            get { lock (_sync) { return _frameGenerationProbeMode ? _lastError : ""; } }
         }
 
         public int RecoveredTraceSessions
         {
             get { lock (_sync) { return _recoveredTraceSessions; } }
+        }
+
+        public long CapturedFrameCount
+        {
+            get { lock (_sync) { return _capturedFrameCount; } }
+        }
+
+        public int CaptureRecoveryCount
+        {
+            get { lock (_sync) { return _captureRecoveryCount; } }
         }
 
         public PresentMonFpsSnapshot ReadSnapshot()
@@ -117,14 +194,14 @@ namespace SiR.SensorHost
 
             lock (_sync)
             {
-                DateTime staleArrivalCutoff = DateTime.UtcNow.AddMilliseconds(-SampleRetentionMilliseconds);
+                DateTime nowUtc = DateTime.UtcNow;
+                DateTime staleArrivalCutoff = nowUtc.AddMilliseconds(-SampleRetentionMilliseconds);
                 List<int> staleProcesses = _processes
                     .Where(pair => pair.Value.LastArrivalUtc < staleArrivalCutoff)
                     .Select(pair => pair.Key)
                     .ToList();
                 foreach (int processId in staleProcesses)
                     _processes.Remove(processId);
-
                 List<FrameCandidate> candidates = new List<FrameCandidate>();
                 foreach (ProcessFrames processFrames in _processes.Values)
                 {
@@ -145,7 +222,18 @@ namespace SiR.SensorHost
                 }
 
                 if (candidates.Count == 0)
-                    return null;
+                {
+                    if (_frameGenerationProbeMode &&
+                        nowUtc >= _captureModeStartedUtc.AddMilliseconds(FrameGenerationProbeDurationMilliseconds))
+                    {
+                        CompleteFrameGenerationProbeLocked(nowUtc);
+                    }
+                    else
+                    {
+                        TryRecoverStalledCaptureLocked(nowUtc);
+                    }
+                    return GetHeldSnapshotLocked();
+                }
 
                 int foregroundProcessId = GetForegroundProcessId();
                 FrameCandidate selected = candidates
@@ -175,17 +263,217 @@ namespace SiR.SensorHost
                 }
 
                 if (selected == null)
-                    return null;
+                    return GetHeldSnapshotLocked();
 
                 _lastActiveProcessId = selected.ProcessId;
-                return new PresentMonFpsSnapshot
+                double generatedFramesPerSecond = selected.GeneratedFramesPerSecond;
+                string frameGenerationMethod = selected.FrameGenerationMethod;
+                if (_frameGenerationProbeMode)
+                {
+                    UpdateFrameGenerationStateLocked(selected, nowUtc);
+                }
+                if (generatedFramesPerSecond <= 0 &&
+                    _lastFrameGenerationProcessId == selected.ProcessId &&
+                    _lastFrameGenerationRatio > 0 &&
+                    nowUtc <= _lastFrameGenerationUtc.AddMilliseconds(FrameGenerationStateRetentionMilliseconds))
+                {
+                    generatedFramesPerSecond = selected.FramesPerSecond * _lastFrameGenerationRatio;
+                    frameGenerationMethod = _lastFrameGenerationMethod;
+                }
+                else if (_lastFrameGenerationProcessId == selected.ProcessId &&
+                         nowUtc > _lastFrameGenerationUtc.AddMilliseconds(FrameGenerationStateRetentionMilliseconds))
+                {
+                    ClearFrameGenerationStateLocked();
+                }
+                PresentMonFpsSnapshot snapshot = new PresentMonFpsSnapshot
                 {
                     FramesPerSecond = Math.Round(selected.FramesPerSecond, 2),
                     FrameTimeMilliseconds = Math.Round(selected.FrameTimeMilliseconds, 4),
+                    GeneratedFramesPerSecond = Math.Round(generatedFramesPerSecond, 2),
+                    DisplayedFramesPerSecond = Math.Round(selected.FramesPerSecond + generatedFramesPerSecond, 2),
+                    FrameGenerationActive = generatedFramesPerSecond > 0,
+                    FrameGenerationMethod = frameGenerationMethod,
                     Application = selected.Application,
                     ProcessId = selected.ProcessId
                 };
+                _lastSnapshot = snapshot;
+                _lastSnapshotUtc = nowUtc;
+
+                if (_frameGenerationProbeMode &&
+                    nowUtc >= _captureModeStartedUtc.AddMilliseconds(FrameGenerationProbeDurationMilliseconds))
+                {
+                    CompleteFrameGenerationProbeLocked(nowUtc);
+                }
+                else if (!_frameGenerationProbeMode && nowUtc >= _nextFrameGenerationProbeUtc)
+                {
+                    RestartCaptureLocked(true);
+                }
+                return snapshot;
             }
+        }
+
+        private PresentMonFpsSnapshot GetHeldSnapshotLocked()
+        {
+            if (_lastSnapshot == null)
+                return null;
+            if (!IsProcessAlive(_lastSnapshot.ProcessId))
+            {
+                if (_lastFrameGenerationProcessId == _lastSnapshot.ProcessId)
+                    ClearFrameGenerationStateLocked();
+                _lastSnapshot = null;
+                _lastActiveProcessId = 0;
+                return null;
+            }
+            if (DateTime.UtcNow > _lastSnapshotUtc.AddMilliseconds(SnapshotHoldMilliseconds))
+                return null;
+            return _lastSnapshot;
+        }
+
+        private void TryRecoverStalledCaptureLocked(DateTime nowUtc)
+        {
+            if (_frameGenerationProbeMode)
+                return;
+            if (_process == null || !IsProcessAlive(_process.Id))
+                return;
+
+            int foregroundProcessId = GetForegroundProcessId();
+            int recoveryTargetProcessId = foregroundProcessId > 0 && !IsExcludedProcess(foregroundProcessId)
+                ? foregroundProcessId
+                : IsSiRProcess(foregroundProcessId) && _lastActiveProcessId > 0 && IsProcessAlive(_lastActiveProcessId)
+                    ? _lastActiveProcessId
+                    : 0;
+            if (recoveryTargetProcessId <= 0 || !IsProcessAlive(recoveryTargetProcessId))
+                return;
+
+            DateTime latestActivityUtc = _lastFrameArrivalUtc > _captureModeStartedUtc
+                ? _lastFrameArrivalUtc
+                : _captureModeStartedUtc;
+            if (latestActivityUtc == DateTime.MinValue ||
+                nowUtc < latestActivityUtc.AddMilliseconds(CaptureStallRecoveryMilliseconds) ||
+                nowUtc < _lastCaptureRecoveryUtc.AddMilliseconds(CaptureRecoveryCooldownMilliseconds))
+                return;
+
+            _lastCaptureRecoveryUtc = nowUtc;
+            _captureRecoveryCount++;
+            RestartCaptureLocked(false);
+        }
+
+        private void CompleteFrameGenerationProbeLocked(DateTime nowUtc)
+        {
+            if (_frameGenerationProbeObservedProcessId > 0 &&
+                !_frameGenerationObservedInCurrentProbe &&
+                _lastFrameGenerationProcessId == _frameGenerationProbeObservedProcessId)
+            {
+                ClearFrameGenerationStateLocked();
+            }
+            _frameGenerationProbeObservedProcessId = 0;
+            _frameGenerationObservedInCurrentProbe = false;
+            RestartCaptureLocked(false);
+            _nextFrameGenerationProbeUtc = nowUtc.AddMilliseconds(FrameGenerationProbeIntervalMilliseconds);
+        }
+
+        private void UpdateFrameGenerationStateLocked(FrameCandidate selected, DateTime nowUtc)
+        {
+            _frameGenerationProbeObservedProcessId = selected.ProcessId;
+            if (selected.GeneratedFramesPerSecond > 0 && selected.FramesPerSecond > 0)
+            {
+                _frameGenerationObservedInCurrentProbe = true;
+                _lastFrameGenerationProcessId = selected.ProcessId;
+                _lastFrameGenerationRatio = selected.GeneratedFramesPerSecond / selected.FramesPerSecond;
+                _lastFrameGenerationMethod = selected.FrameGenerationMethod;
+                _lastFrameGenerationUtc = nowUtc;
+            }
+        }
+
+        private void ClearFrameGenerationStateLocked()
+        {
+            _lastFrameGenerationProcessId = 0;
+            _lastFrameGenerationRatio = 0;
+            _lastFrameGenerationMethod = "";
+            _lastFrameGenerationUtc = DateTime.MinValue;
+        }
+
+        private static bool IsSiRProcess(int processId)
+        {
+            if (processId <= 0) return false;
+            try
+            {
+                using (Process process = Process.GetProcessById(processId))
+                {
+                    string name = (process.ProcessName ?? "").Replace(" ", "");
+                    return name.Equals("SiRSystemMonitor", StringComparison.OrdinalIgnoreCase) ||
+                           name.Equals("electron", StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool IsExcludedProcess(int processId)
+        {
+            if (processId <= 0) return true;
+            try
+            {
+                using (Process process = Process.GetProcessById(processId))
+                {
+                    string name = process.ProcessName ?? "";
+                    return _excludedApplications.Contains(name) ||
+                           _excludedApplications.Contains(name + ".exe");
+                }
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        private static bool IsProcessAlive(int processId)
+        {
+            if (processId <= 0) return false;
+            try
+            {
+                using (Process process = Process.GetProcessById(processId))
+                    return !process.HasExited;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void RestartCaptureLocked(bool frameGenerationProbeMode)
+        {
+            Process process = _process;
+            _process = null;
+            _columns = null;
+            _processes.Clear();
+            _frameGenerationProbeMode = frameGenerationProbeMode;
+            if (frameGenerationProbeMode)
+            {
+                _frameGenerationProbeObservedProcessId = 0;
+                _frameGenerationObservedInCurrentProbe = false;
+            }
+            _captureModeStartedUtc = DateTime.MinValue;
+            _lastFrameArrivalUtc = DateTime.MinValue;
+            _nextStartAttemptUtc = DateTime.MinValue;
+            if (process != null)
+            {
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        StopTraceSession(_sessionName);
+                        if (!process.WaitForExit(750)) process.Kill();
+                    }
+                }
+                catch { }
+                try { process.Dispose(); } catch { }
+            }
+            // Start the replacement capture immediately. Waiting until the next UI refresh
+            // can leave a long gap when the user has selected a slower refresh interval.
+            EnsureStarted();
         }
 
         private bool EnsureStarted()
@@ -193,7 +481,10 @@ namespace SiR.SensorHost
             lock (_sync)
             {
                 if (_disposed) return false;
-                if (_process != null && !_process.HasExited) return true;
+                if (_process != null && !_process.HasExited)
+                {
+                    return true;
+                }
                 if (!IsAvailable)
                 {
                     _lastError = "PresentMon.exe is missing from the sensor-host resources.";
@@ -230,12 +521,14 @@ namespace SiR.SensorHost
                     _process = process;
                     _columns = null;
                     _processes.Clear();
+                    _lastFrameArrivalUtc = DateTime.MinValue;
                     _lastError = "";
                     _lastWarning = "";
                     if (_jobHandle != IntPtr.Zero && !AssignProcessToJobObject(_jobHandle, process.Handle))
                         _lastWarning = "PresentMon could not be attached to the sensor-host lifetime job.";
                     process.BeginOutputReadLine();
                     process.BeginErrorReadLine();
+                    _captureModeStartedUtc = DateTime.UtcNow;
                     return true;
                 }
                 catch (Exception error)
@@ -250,12 +543,20 @@ namespace SiR.SensorHost
         private string BuildArguments()
         {
             StringBuilder arguments = new StringBuilder();
-            arguments.Append("--output_stdout --no_console_stats --v1_metrics --qpc_time_ms ");
-            arguments.Append("--no_track_gpu --no_track_input ");
-            if (!_gpuProfile.PreferDisplayedTiming)
-                arguments.Append("--no_track_display ");
-            if (_gpuProfile.TrackHybridPresents)
-                arguments.Append("--track_hybrid_present ");
+            if (_frameGenerationProbeMode)
+            {
+                arguments.Append("--output_stdout --no_console_stats --v2_metrics --qpc_time_ms ");
+                arguments.Append("--no_track_gpu --no_track_input --track_frame_type ");
+            }
+            else
+            {
+                arguments.Append("--output_stdout --no_console_stats --v1_metrics --qpc_time_ms ");
+                arguments.Append("--no_track_gpu --no_track_input ");
+                if (!_gpuProfile.PreferDisplayedTiming)
+                    arguments.Append("--no_track_display ");
+                if (_gpuProfile.TrackHybridPresents)
+                    arguments.Append("--track_hybrid_present ");
+            }
             arguments.Append("--stop_existing_session --session_name ").Append(_sessionName);
             foreach (string application in _excludedApplications)
                 arguments.Append(" --exclude \"").Append(application.Replace("\"", "")).Append("\"");
@@ -272,11 +573,10 @@ namespace SiR.SensorHost
                 List<string> fields = ParseCsvLine(line);
                 if (_columns == null)
                 {
-                    if (fields.Count < 3 || !fields.Any(field => field.Equals("Application", StringComparison.OrdinalIgnoreCase)))
+                    Dictionary<string, int> columns = BuildColumnMap(fields);
+                    if (fields.Count < 3 || !columns.ContainsKey("Application"))
                         return;
-                    _columns = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                    for (int index = 0; index < fields.Count; index++)
-                        _columns[fields[index]] = index;
+                    _columns = columns;
                     return;
                 }
 
@@ -302,6 +602,13 @@ namespace SiR.SensorHost
                 double betweenDisplayChanges;
                 if (!TryParseDouble(GetField(fields, "MsBetweenDisplayChange"), out betweenDisplayChanges))
                     betweenDisplayChanges = Double.NaN;
+                double frameTime;
+                if (!TryParseDouble(GetField(fields, "FrameTime"), out frameTime))
+                    frameTime = Double.NaN;
+                double displayedTime;
+                if (!TryParseDouble(GetField(fields, "DisplayedTime"), out displayedTime))
+                    displayedTime = Double.NaN;
+                string frameType = GetField(fields, "FrameType").Trim();
 
                 ProcessFrames processFrames;
                 if (!_processes.TryGetValue(processId, out processFrames))
@@ -311,6 +618,7 @@ namespace SiR.SensorHost
                 }
                 processFrames.Application = application;
                 processFrames.LastArrivalUtc = DateTime.UtcNow;
+                _lastFrameArrivalUtc = processFrames.LastArrivalUtc;
 
                 SwapChainFrames chain;
                 if (!processFrames.SwapChains.TryGetValue(swapChain, out chain))
@@ -319,14 +627,18 @@ namespace SiR.SensorHost
                     processFrames.SwapChains[swapChain] = chain;
                 }
 
-                long sampleKey = (long)Math.Round(qpcMilliseconds * 1000.0);
+                string sampleKey = BuildSampleKey(qpcMilliseconds, frameType, frameTime, displayedTime);
                 if (!chain.SampleKeys.Add(sampleKey)) return;
                 chain.Samples.Add(new FrameSample
                 {
                     QpcMilliseconds = qpcMilliseconds,
                     BetweenPresentsMilliseconds = betweenPresents,
-                    BetweenDisplayChangesMilliseconds = betweenDisplayChanges
+                    BetweenDisplayChangesMilliseconds = betweenDisplayChanges,
+                    FrameTimeMilliseconds = frameTime,
+                    DisplayedTimeMilliseconds = displayedTime,
+                    FrameType = frameType
                 });
+                _capturedFrameCount++;
                 TrimSamples(chain, qpcMilliseconds - SampleRetentionMilliseconds);
             }
         }
@@ -360,6 +672,7 @@ namespace SiR.SensorHost
                         _lastError = "PresentMon exited with code " + process.ExitCode + ".";
                 }
                 catch { }
+                _captureRecoveryCount++;
                 _nextStartAttemptUtc = DateTime.UtcNow.AddMilliseconds(RetryDelayMilliseconds);
             }
             try { process.Dispose(); } catch { }
@@ -373,10 +686,16 @@ namespace SiR.SensorHost
             List<FrameSample> samples = chain.Samples.Where(sample => sample.QpcMilliseconds >= cutoff).ToList();
             if (samples.Count < 3) return null;
 
-            List<double> intervals = samples
-                .Select(sample => _gpuProfile.PreferDisplayedTiming && IsValidFrameInterval(sample.BetweenDisplayChangesMilliseconds)
-                    ? sample.BetweenDisplayChangesMilliseconds
-                    : sample.BetweenPresentsMilliseconds)
+            List<FrameSample> applicationSamples = samples.Where(sample => !IsGeneratedFrameType(sample.FrameType)).ToList();
+            List<FrameSample> generatedSamples = samples.Where(sample => IsGeneratedFrameType(sample.FrameType)).ToList();
+            if (applicationSamples.Count < 3) return null;
+
+            List<double> intervals = applicationSamples
+                .Select(sample => IsValidFrameInterval(sample.FrameTimeMilliseconds)
+                    ? sample.FrameTimeMilliseconds
+                    : _gpuProfile.PreferDisplayedTiming && IsValidFrameInterval(sample.BetweenDisplayChangesMilliseconds)
+                        ? sample.BetweenDisplayChangesMilliseconds
+                        : sample.BetweenPresentsMilliseconds)
                 .Where(IsValidFrameInterval)
                 .OrderBy(value => value)
                 .ToList();
@@ -390,21 +709,50 @@ namespace SiR.SensorHost
             }
             else
             {
-                double span = samples[samples.Count - 1].QpcMilliseconds - samples[0].QpcMilliseconds;
+                double span = applicationSamples[applicationSamples.Count - 1].QpcMilliseconds - applicationSamples[0].QpcMilliseconds;
                 if (span <= 0) return null;
-                frameTime = span / (samples.Count - 1);
+                frameTime = span / (applicationSamples.Count - 1);
             }
             double fps = 1000.0 / frameTime;
             if (Double.IsNaN(fps) || Double.IsInfinity(fps) || fps <= 0 || fps > 2000) return null;
+            double generatedFps = generatedSamples.Count == 0
+                ? 0
+                : fps * ((double)generatedSamples.Count / Math.Max(1, applicationSamples.Count));
+            string generationMethod = String.Join(" + ", generatedSamples
+                .Select(sample => NormalizeFrameGenerationMethod(sample.FrameType))
+                .Where(value => !String.IsNullOrWhiteSpace(value))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(value => value)
+                .ToArray());
             return new FrameCandidate
             {
                 ProcessId = processFrames.ProcessId,
                 Application = processFrames.Application,
                 FramesPerSecond = fps,
                 FrameTimeMilliseconds = frameTime,
-                SampleCount = samples.Count,
+                GeneratedFramesPerSecond = generatedFps,
+                DisplayedFramesPerSecond = fps + generatedFps,
+                FrameGenerationMethod = generationMethod,
+                SampleCount = applicationSamples.Count,
                 LastQpcMilliseconds = newest
             };
+        }
+
+        private static bool IsGeneratedFrameType(string frameType)
+        {
+            string value = (frameType ?? "").Trim();
+            if (value.Length == 0) return false;
+            return !value.Equals("Application", StringComparison.OrdinalIgnoreCase) &&
+                   !value.Equals("NotSet", StringComparison.OrdinalIgnoreCase) &&
+                   !value.Equals("Unknown", StringComparison.OrdinalIgnoreCase) &&
+                   !value.Equals("NA", StringComparison.OrdinalIgnoreCase) &&
+                   !value.Equals("N/A", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string NormalizeFrameGenerationMethod(string frameType)
+        {
+            string value = (frameType ?? "").Trim();
+            return IsGeneratedFrameType(value) ? value : "";
         }
 
         private static void TrimSamples(SwapChainFrames chain, double cutoff)
@@ -412,12 +760,20 @@ namespace SiR.SensorHost
             int removeCount = 0;
             while (removeCount < chain.Samples.Count && chain.Samples[removeCount].QpcMilliseconds < cutoff)
             {
-                long key = (long)Math.Round(chain.Samples[removeCount].QpcMilliseconds * 1000.0);
+                FrameSample sample = chain.Samples[removeCount];
+                string key = BuildSampleKey(sample.QpcMilliseconds, sample.FrameType, sample.FrameTimeMilliseconds, sample.DisplayedTimeMilliseconds);
                 chain.SampleKeys.Remove(key);
                 removeCount++;
             }
             if (removeCount > 0)
                 chain.Samples.RemoveRange(0, removeCount);
+        }
+
+        private static string BuildSampleKey(double qpcMilliseconds, string frameType, double frameTime, double displayedTime)
+        {
+            return qpcMilliseconds.ToString("R", CultureInfo.InvariantCulture) + "|" +
+                (frameType ?? "") + "|" + frameTime.ToString("R", CultureInfo.InvariantCulture) + "|" +
+                displayedTime.ToString("R", CultureInfo.InvariantCulture);
         }
 
         private bool IsExcludedApplication(string application)
@@ -437,8 +793,13 @@ namespace SiR.SensorHost
 
         private string GetField(List<string> fields, string name)
         {
+            return GetField(fields, _columns, name);
+        }
+
+        private static string GetField(List<string> fields, Dictionary<string, int> columns, string name)
+        {
             int index;
-            if (_columns == null || !_columns.TryGetValue(name, out index) || index < 0 || index >= fields.Count)
+            if (columns == null || !columns.TryGetValue(name, out index) || index < 0 || index >= fields.Count)
                 return "";
             return fields[index];
         }
@@ -451,6 +812,27 @@ namespace SiR.SensorHost
                 if (!String.IsNullOrWhiteSpace(value)) return value;
             }
             return "";
+        }
+
+        private static string GetFirstField(List<string> fields, Dictionary<string, int> columns, params string[] names)
+        {
+            foreach (string name in names)
+            {
+                string value = GetField(fields, columns, name);
+                if (!String.IsNullOrWhiteSpace(value)) return value;
+            }
+            return "";
+        }
+
+        private static Dictionary<string, int> BuildColumnMap(List<string> fields)
+        {
+            Dictionary<string, int> columns = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int index = 0; index < fields.Count; index++)
+            {
+                string name = (fields[index] ?? "").Trim().TrimStart('\uFEFF');
+                if (name.Length > 0) columns[name] = index;
+            }
+            return columns;
         }
 
         private static bool IsValidFrameInterval(double value)
@@ -591,6 +973,8 @@ namespace SiR.SensorHost
             foreach (string sessionName in GetActiveTraceSessionNames())
             {
                 bool owned = sessionName.StartsWith(SessionPrefix, StringComparison.OrdinalIgnoreCase) ||
+                             sessionName.StartsWith(LegacyGeneratedFramesSessionPrefix, StringComparison.OrdinalIgnoreCase) ||
+                             LegacyDiagnosticSessionNames.Any(name => sessionName.Equals(name, StringComparison.OrdinalIgnoreCase)) ||
                              sessionName.Equals("SiRSystemMonitor", StringComparison.OrdinalIgnoreCase) ||
                              sessionName.Equals("SiRPresentMonAudit", StringComparison.OrdinalIgnoreCase);
                 if (!owned || IsLiveSensorHostSession(sessionName, currentSessionName)) continue;
@@ -602,9 +986,12 @@ namespace SiR.SensorHost
         private static bool IsLiveSensorHostSession(string sessionName, string currentSessionName)
         {
             if (sessionName.Equals(currentSessionName, StringComparison.OrdinalIgnoreCase)) return false;
-            if (!sessionName.StartsWith(SessionPrefix, StringComparison.OrdinalIgnoreCase)) return false;
+            string prefix = sessionName.StartsWith(SessionPrefix, StringComparison.OrdinalIgnoreCase)
+                ? SessionPrefix
+                : "";
+            if (prefix.Length == 0) return false;
             int processId;
-            if (!Int32.TryParse(sessionName.Substring(SessionPrefix.Length), out processId) || processId <= 0) return false;
+            if (!Int32.TryParse(sessionName.Substring(prefix.Length), out processId) || processId <= 0) return false;
             try
             {
                 using (Process process = Process.GetProcessById(processId))
@@ -719,7 +1106,7 @@ namespace SiR.SensorHost
         private sealed class SwapChainFrames
         {
             public readonly List<FrameSample> Samples = new List<FrameSample>();
-            public readonly HashSet<long> SampleKeys = new HashSet<long>();
+            public readonly HashSet<string> SampleKeys = new HashSet<string>(StringComparer.Ordinal);
         }
 
         private sealed class FrameSample
@@ -727,6 +1114,9 @@ namespace SiR.SensorHost
             public double QpcMilliseconds;
             public double BetweenPresentsMilliseconds;
             public double BetweenDisplayChangesMilliseconds;
+            public double FrameTimeMilliseconds;
+            public double DisplayedTimeMilliseconds;
+            public string FrameType = "";
         }
 
         private sealed class GpuAdapterProfile
@@ -742,6 +1132,9 @@ namespace SiR.SensorHost
             public string Application = "";
             public double FramesPerSecond;
             public double FrameTimeMilliseconds;
+            public double GeneratedFramesPerSecond;
+            public double DisplayedFramesPerSecond;
+            public string FrameGenerationMethod = "";
             public int SampleCount;
             public double LastQpcMilliseconds;
         }

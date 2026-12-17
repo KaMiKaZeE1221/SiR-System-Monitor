@@ -1,0 +1,14 @@
+# Dependencies and build output
+node_modules/
+dist/
+rust-native/target/
+rust-rewrite/src-tauri/target/
+rust-rewrite/src-tauri/gen/
+rust-rewrite/src-tauri/resources/
+sensor-host/obj/
+# Local release folders (installers are attached to GitHub releases instead)
+V[0-9]*/
+# Local tooling
+.codebase-memory/
+.vscode/
+*.log

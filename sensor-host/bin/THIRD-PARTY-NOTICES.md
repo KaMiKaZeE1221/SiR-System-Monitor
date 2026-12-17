@@ -19,11 +19,11 @@ Modern AMD GPU fan control uses the open ADLX integration originally published f
 - `ADLXCSharpBind.dll` SHA-256: `B7C39D1EB3E665826BA7121A3D74F952C8519C6AEE877EDF194E47AE625BC7CF`
 - AMD ADLX SDK: https://github.com/GPUOpen-LibrariesAndSDKs/ADLX
 
-The enhanced-hardware package also includes the official PawnIO 2.2 driver installer embedded by LibreHardwareMonitor 0.9.6. SiR only runs it after the user explicitly enables enhanced low-level access or selects the driver repair action.
+The enhanced-hardware package also includes the official PawnIO 2.2.0 driver installer, taken directly from the upstream PawnIO.Setup release. SiR only runs it after the user explicitly enables enhanced low-level access or selects the driver repair action. PawnIO 2.2.0 upgrades an existing 2.1.0 installation in place.
 
-- Installer source: https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/blob/v0.9.6/LibreHardwareMonitor/Resources/PawnIO_setup.exe
-- Packaged installer SHA-256: `A3A46226C5E2824F4CDD42BE0EECBABFC672C86F7889710F5AB1E6AD385B47A0`
-- PawnIO project: https://github.com/namazso/PawnIO
+- Installer source: https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0
+- Packaged installer SHA-256: `1F519A22E47187F70A1379A48CA604981C4FCF694F4E65B734AAA74A9FBA3032`
+- PawnIO project: https://github.com/namazso/PawnIO and https://pawnio.eu
 - PawnIO modules and LGPL-2.1 notice: https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6/LibreHardwareMonitorLib/Resources/PawnIo
 
 The direct digital PSU readers are original telemetry-only implementations based on publicly documented USB/PMBus protocol behavior. The primary technical references and supported USB IDs are listed in `HARDWARE-SUPPORT.md`; no liquidctl or Linux kernel code is bundled with the app.

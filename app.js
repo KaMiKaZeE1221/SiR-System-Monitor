@@ -39,6 +39,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { shell, ipcRenderer } = require('electron');
+const IS_TAURI_RUNTIME = typeof window !== 'undefined' && !!window.__TAURI__;
 
 const APP_PACKAGE = (() => {
   try {
@@ -599,6 +600,7 @@ let webMonitorServer = null;
 let webMonitorSockets = new Set();
 let webMonitorLifecycleQueue = Promise.resolve();
 let webMonitorDesiredEnabled = false;
+let webMonitorResetCheckPending = false;
 let webMonitorRuntime = {
   running: false,
   error: '',
@@ -2121,6 +2123,23 @@ function publishWebMonitorPayload(mode, externalText) {
       palette
     }
   };
+  if (IS_TAURI_RUNTIME) {
+    ipcRenderer.send('web-monitor:update', latestWebPayload);
+    checkRustWebMonitorSessionReset();
+  }
+}
+
+function checkRustWebMonitorSessionReset() {
+  if (!IS_TAURI_RUNTIME || webMonitorResetCheckPending) return;
+  webMonitorResetCheckPending = true;
+  ipcRenderer.invoke('web-monitor:take-session-reset')
+    .then((result) => {
+      if (result?.requested) resetSensorSessionStatistics();
+    })
+    .catch(() => {})
+    .finally(() => {
+      webMonitorResetCheckPending = false;
+    });
 }
 
 function refreshWebMonitorStatusUi() {
@@ -2180,6 +2199,23 @@ function openWebMonitorInBrowser() {
 }
 
 function stopWebMonitorServer() {
+  if (IS_TAURI_RUNTIME) {
+    return ipcRenderer.invoke('web-monitor:stop').then((result) => {
+      webMonitorServer = null;
+      webMonitorRuntime.running = false;
+      webMonitorRuntime.error = result && result.error ? result.error : '';
+      webMonitorRuntime.urls = [];
+      refreshWebMonitorStatusUi();
+      return result && result.ok !== false;
+    }).catch((error) => {
+      webMonitorRuntime.running = false;
+      webMonitorRuntime.error = error && error.message ? error.message : String(error);
+      webMonitorRuntime.urls = [];
+      refreshWebMonitorStatusUi();
+      return false;
+    });
+  }
+
   return new Promise((resolve) => {
     if (!webMonitorServer) {
       webMonitorRuntime.running = false;
@@ -2239,6 +2275,27 @@ function stopWebMonitorServer() {
 async function startWebMonitorServer(settingsInput) {
   const settings = normalizeWebMonitorSettings(settingsInput || loadWebMonitorSettings());
   await stopWebMonitorServer();
+
+  if (IS_TAURI_RUNTIME) {
+    const html = buildWebMonitorHtml(settings.requireAuth ? settings.authToken : '');
+    const result = await ipcRenderer.invoke('web-monitor:start', { settings, html }).catch((error) => ({
+      ok: false,
+      error: error && error.message ? error.message : String(error)
+    }));
+    webMonitorRuntime.running = result && result.ok === true;
+    webMonitorRuntime.error = result && result.error ? result.error : '';
+    webMonitorRuntime.host = settings.host;
+    webMonitorRuntime.port = settings.port;
+    webMonitorRuntime.urls = Array.isArray(result && result.urls) ? result.urls : [];
+    refreshWebMonitorStatusUi();
+    logReadableActivity('Web Monitor', webMonitorRuntime.running
+      ? `Rust web service started on ${settings.host}:${settings.port}.`
+      : `Rust web service failed: ${webMonitorRuntime.error || 'Unknown error'}.`, {
+      level: webMonitorRuntime.running ? 'INFO' : 'ERROR',
+      key: 'web-monitor-state'
+    });
+    return webMonitorRuntime.running;
+  }
 
   return new Promise((resolve) => {
     const getRequestToken = (reqUrl, req) => {
@@ -10113,8 +10170,19 @@ const SettingsManager = {
         clearAppCacheBtn.disabled = true;
         if (appCacheStatus) appCacheStatus.textContent = 'Clearing cache...';
         try {
+          const rustSavedStorage = IS_TAURI_RUNTIME
+            ? Object.fromEntries(Array.from({ length: localStorage.length }, (_unused, index) => {
+              const key = localStorage.key(index);
+              return key === null ? null : [key, localStorage.getItem(key)];
+            }).filter(Boolean))
+            : null;
           const result = await ipcRenderer.invoke('performance:clear-cache');
           if (!result || result.ok !== true) throw new Error(result?.error || 'Unable to clear the application cache.');
+          if (rustSavedStorage) {
+            Object.entries(rustSavedStorage).forEach(([key, value]) => {
+              localStorage.setItem(key, value === null ? '' : String(value));
+            });
+          }
           const clearedBytes = Number.isFinite(Number(result.beforeBytes)) && Number.isFinite(Number(result.afterBytes))
             ? Math.max(0, Number(result.beforeBytes) - Number(result.afterBytes))
             : null;

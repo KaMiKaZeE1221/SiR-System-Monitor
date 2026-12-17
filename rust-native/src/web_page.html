@@ -1,0 +1,1068 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>SiR Monitor Web View</title>
+  <link rel="icon" type="image/png" href="__SIR_LOGO__" />
+  <link rel="shortcut icon" type="image/png" href="__SIR_LOGO__" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      --value-font-family: var(--font-family);
+      --font-scale: 1;
+      --font-weight-regular: 500;
+      --font-weight-bold: 700;
+      --bg-primary: #1a1a1a;
+      --bg-secondary: #2d2d2d;
+      --bg-tertiary: #3a3a3a;
+      --text-primary: #e0e0e0;
+      --text-secondary: #b0b0b0;
+      --sensor-label-color: #b0b0b0;
+      --sensor-value-color: #4d9fff;
+      --icon-color: #4d9fff;
+      --graph-color: #4d9fff;
+      --block-header-color: #0066ff;
+      --border-color: #444;
+      --accent: #0066ff;
+      --accent-light: #4d9fff;
+      --layout-card-min-width: 300px;
+      --layout-card-default-width: 300px;
+      --layout-card-height: 360px;
+      --layout-card-gap: 14px;
+      --motion-icon-duration: 4.8s;
+      --motion-focus-duration: .5s;
+      --motion-view-duration: .34s;
+      --motion-icon-lift: 1.5px;
+      --motion-icon-scale: 1.08;
+      --motion-focus-rotate: -8deg;
+      --motion-focus-scale: 1.2;
+      --motion-view-distance: 10px;
+      --motion-view-scale: .985;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; font-family: var(--font-family); background: var(--bg-primary); color: var(--text-primary); line-height: 1.35; }
+    body.no-glow *, body.no-glow *::before, body.no-glow *::after { text-shadow: none !important; box-shadow: none !important; filter: none !important; }
+    .wrap { max-width: 100%; margin: 0 auto; padding: 10px; }
+    .header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
+    .header-right { display: inline-flex; align-items: center; gap: 8px; }
+    .title { font-size: calc(22px * var(--font-scale)); font-weight: var(--font-weight-bold); color: var(--text-primary); }
+    .meta { color: var(--text-secondary); font-size: calc(13px * var(--font-scale)); }
+    .summary-toggle { border: 1px solid var(--border-color); background: var(--bg-tertiary); color: var(--text-primary); border-radius: 7px; padding: 6px 10px; cursor: pointer; font-size: calc(12px * var(--font-scale)); font-weight: var(--font-weight-bold); }
+    .summary-toggle[hidden] { display: none; }
+    .summary-toggle:hover { background: var(--border-color); color: var(--text-primary); }
+    .summary-toggle.active { border-color: var(--accent-light); background: linear-gradient(135deg, color-mix(in srgb, var(--accent-light) 76%, white), color-mix(in srgb, var(--accent) 88%, black)); color: #08111f; }
+    body.display-light { color-scheme: light; }
+    body.display-dark { color-scheme: dark; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--layout-card-min-width)), 1fr)); gap: var(--layout-card-gap); }
+    body.layout-stacked .grid { grid-template-columns: minmax(0, 1fr); }
+    body.layout-custom .grid { grid-template-columns: repeat(36, minmax(0, 1fr)); grid-auto-rows: 8px; grid-auto-flow: dense; }
+    .card { border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-secondary); padding: 14px; height: var(--layout-card-height); overflow: hidden; display: flex; flex-direction: column; contain: layout style paint; transition: transform .2s ease, opacity .2s ease; }
+    .card:hover { transform: translateY(-1px); }
+    body.layout-custom .card { height: auto; min-width: 0; position: relative; }
+    .resize-handle { position: absolute; right: 5px; bottom: 5px; width: 12px; height: 12px; border-right: 2px solid var(--accent-light); border-bottom: 2px solid var(--accent-light); cursor: nwse-resize; opacity: .85; touch-action: none; z-index: 2; }
+    .resize-handle:hover { opacity: 1; }
+    body.card-resizing, body.card-resizing * { cursor: nwse-resize !important; user-select: none; }
+    body.card-resizing .card { transition: none; }
+    .card h3 { margin: 0 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--bg-tertiary); font-size: calc(13px * var(--font-scale)); letter-spacing: .08em; color: var(--block-header-color); text-transform: uppercase; font-weight: var(--font-weight-bold); display: flex; align-items: center; gap: 8px; }
+    .group-icon { color: var(--icon-color); font-size: calc(14px * var(--font-scale)); line-height: 1; }
+    body:not(.no-sensor-icon-animations) .card .group-icon { transform-origin: center; }
+    body:not(.no-sensor-icon-animations) .card .group-icon.ambient-icon-motion { animation: web-sensor-icon-live var(--motion-focus-duration) ease-in-out 1; }
+    body:not(.no-sensor-icon-animations) .card:hover .group-icon { animation: web-sensor-icon-focus var(--motion-focus-duration) cubic-bezier(.22,.61,.36,1); }
+    body.app-inactive .card .group-icon,
+    body.motion-visibility-ready:not(.no-sensor-icon-animations) .card .group-icon:not(.motion-in-view) { animation-play-state: paused !important; }
+    body.app-inactive *, body.app-inactive *::before, body.app-inactive *::after { animation-play-state: paused !important; }
+    body.motion-visibility-ready:not(.no-sensor-icon-animations) .card .group-icon.motion-in-view { will-change: transform; }
+    body.web-view-to-summary .card { animation: web-dashboard-to-summary var(--motion-view-duration) cubic-bezier(.22,.61,.36,1) both; }
+    body.web-view-to-dashboard .card { animation: web-dashboard-to-standard var(--motion-view-duration) cubic-bezier(.22,.61,.36,1) both; }
+    @keyframes web-sensor-icon-live { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(calc(-1 * var(--motion-icon-lift))) scale(var(--motion-icon-scale)); } }
+    @keyframes web-sensor-icon-focus { 0% { transform: rotate(0) scale(1); } 45% { transform: rotate(var(--motion-focus-rotate)) scale(var(--motion-focus-scale)); } 100% { transform: rotate(0) scale(1); } }
+    @keyframes web-dashboard-to-summary { from { opacity: .45; transform: translateY(var(--motion-view-distance)) scale(var(--motion-view-scale)); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    @keyframes web-dashboard-to-standard { from { opacity: .45; transform: translateY(calc(-.8 * var(--motion-view-distance))) scale(var(--motion-view-scale)); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    .rows { overflow-y: auto; min-height: 0; flex: 1 1 auto; scrollbar-gutter: stable both-edges; padding-right: 8px; padding-bottom: 28px; scroll-padding-bottom: 28px; }
+    .row { display: block; border-bottom: 1px solid var(--border-color); padding: 9px 0; font-size: calc(13px * var(--font-scale)); }
+    .row.row-alert-warning { border-left: 2px solid #f7cf62; padding-left: 8px; }
+    .row.row-alert-critical { border-left: 2px solid #ff6b6b; padding-left: 8px; }
+    .row.row-alert-warning .label, .row.row-alert-warning .value { color: #f7cf62; }
+    .row.row-alert-critical .label, .row.row-alert-critical .value { color: #ff6b6b; }
+    .row:last-child { border-bottom: none; }
+    .row-main { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+    .label { color: var(--sensor-label-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--font-weight-regular); }
+    .value { color: var(--sensor-value-color); font-family: var(--value-font-family); white-space: normal; overflow-wrap: anywhere; word-break: break-word; text-align: right; max-width: 58%; font-weight: var(--font-weight-bold); }
+    .empty { color: var(--text-secondary); font-size: calc(13px * var(--font-scale)); }
+    .error { color: #ff8f8f; }
+    .graph { width: 100%; height: 58px; margin-top: 6px; display: block; }
+    .graph-line { fill: none; stroke: var(--graph-color); stroke-width: 2; vector-effect: non-scaling-stroke; }
+    .graph-meta { margin-top: 3px; display: flex; justify-content: space-between; gap: 6px; color: var(--text-secondary); font-size: calc(10px * var(--font-scale)); }
+    body.summary-mode .wrap { max-width: 100%; }
+    body.summary-mode .value { display: none; }
+    body.summary-mode .row { display: grid; grid-template-columns: minmax(130px, 38%) 1fr; align-items: center; gap: 10px; }
+    body.summary-mode .row-main { justify-content: flex-start; min-width: 0; }
+    body.summary-mode .label { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.25; }
+    body.summary-mode .summary-holder { margin-left: 0; min-width: 0; }
+    body.summary-mode .summary-line { margin-top: 0; white-space: normal; flex-wrap: wrap; gap: 6px; }
+    .summary-line { margin-top: 5px; display: flex; align-items: center; justify-content: flex-end; gap: 10px; font-size: calc(11px * var(--font-scale)); color: var(--text-secondary); flex-wrap: wrap; white-space: normal; overflow: visible; text-overflow: unset; }
+    .summary-part { display: inline-flex; align-items: baseline; justify-content: flex-end; gap: 4px; min-width: 0; }
+    .summary-label { text-transform: uppercase; font-size: calc(10px * var(--font-scale)); letter-spacing: .4px; color: var(--text-secondary); }
+    .summary-value { color: var(--sensor-value-color); font-family: var(--value-font-family); font-weight: var(--font-weight-bold); min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
+    .summary-sep { opacity: .65; }
+    body.view-compact .wrap { max-width: 100%; }
+    body.view-compact .card {
+      padding: 12px;
+      border-radius: 18px;
+      border-color: color-mix(in srgb, var(--accent-light) 40%, var(--border-color));
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-light) 25%, transparent), 0 10px 24px color-mix(in srgb, var(--accent) 18%, transparent);
+      background: linear-gradient(180deg, color-mix(in srgb, var(--bg-secondary) 90%, var(--accent) 10%), var(--bg-secondary));
+    }
+    body.view-wide .wrap { max-width: 100%; }
+    body.view-wide .card {
+      padding: 14px;
+      border-radius: 2px;
+      border-width: 2px;
+      box-shadow: none;
+      background: color-mix(in srgb, var(--bg-secondary) 88%, var(--bg-primary) 12%);
+    }
+    body.view-wide .card h3 { letter-spacing: 0.12em; }
+    body.view-terminal .wrap { max-width: 100%; }
+    body.view-terminal .card {
+      border-radius: 0;
+      border-width: 1px;
+      border-color: color-mix(in srgb, var(--accent-light) 55%, var(--border-color));
+      box-shadow: none;
+      background: color-mix(in srgb, var(--bg-primary) 90%, var(--bg-secondary) 10%);
+    }
+    body.view-terminal .card h3 {
+      letter-spacing: 0.16em;
+      font-size: calc(12px * var(--font-scale));
+    }
+    body.view-terminal .row { border-bottom-style: dashed; }
+    body.view-rail .card {
+      border-radius: 12px;
+      border-left: 4px solid var(--accent-light);
+      box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 14%, transparent);
+    }
+    body.view-rail .card h3 { letter-spacing: 0.1em; }
+    body.view-glass .card {
+      border-radius: 16px;
+      border-color: color-mix(in srgb, var(--accent-light) 26%, var(--border-color));
+      background: color-mix(in srgb, var(--bg-secondary) 72%, transparent);
+      backdrop-filter: blur(10px);
+      box-shadow: 0 10px 24px color-mix(in srgb, black 35%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+    body.view-glass .row { border-bottom-color: color-mix(in srgb, var(--border-color) 70%, transparent); }
+    body.view-split .card {
+      padding-top: 0;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 10%, transparent);
+    }
+    body.view-split .card h3 {
+      margin: 0 -14px 10px;
+      padding: 10px 14px;
+      background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 28%, var(--bg-secondary)), color-mix(in srgb, var(--bg-secondary) 92%, var(--bg-primary)));
+      border-bottom: 1px solid color-mix(in srgb, var(--accent-light) 40%, var(--border-color));
+    }
+    body.view-status .card {
+      position: relative;
+      border-radius: 12px;
+      border-color: color-mix(in srgb, var(--accent-light) 45%, var(--border-color));
+    }
+    body.view-status .card h3::after {
+      content: 'LIVE';
+      margin-left: auto;
+      font-size: calc(9px * var(--font-scale));
+      letter-spacing: 0.08em;
+      color: #09180f;
+      background: #3fe08c;
+      border-radius: 999px;
+      padding: 2px 7px;
+      line-height: 1.4;
+    }
+    body.view-status .row.row-alert-warning .label,
+    body.view-status .row.row-alert-warning .value {
+      color: #ffe17f;
+    }
+    body.view-status .row.row-alert-critical .label,
+    body.view-status .row.row-alert-critical .value {
+      color: #ff8d8d;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div style="display: flex; align-items: center; gap: 12px;">
+        <img src="__SIR_LOGO__" alt="SiR System Monitor" style="width: 44px; height: 44px; border-radius: 10px; object-fit: cover; box-shadow: 0 1px 6px #0004;" />
+        <div class="title">SiR System Monitor</div>
+        <div id="meta" class="meta">Waiting for data...</div>
+      </div>
+      <div class="header-right">
+        <button id="summaryResetToggle" class="summary-toggle" type="button" hidden>Reset Stats</button>
+        <button id="summaryModeToggle" class="summary-toggle" type="button">Summary Mode</button>
+      </div>
+    </div>
+    <div id="grid" class="grid"></div>
+  </div>
+
+  <script>
+    const groupOrder = ['fps', 'cpu', 'gpu', 'ram', 'psu', 'fans', 'network', 'latency', 'drives', 'app', 'other'];
+    const groupLabels = { fps: 'FPS', cpu: 'CPU', gpu: 'GPU', ram: 'RAM', psu: 'PSU', fans: 'Fans', network: 'Network', latency: 'Ping', drives: 'Drives', app: 'App', other: 'Other' };
+    const groupIconsByMode = {
+      standard: { fps: 'bi-graph-up', cpu: 'bi-cpu-fill', gpu: 'bi-gpu-card', ram: 'bi-memory', psu: 'bi-plug-fill', fans: 'bi-fan', network: 'bi-globe', latency: 'bi-broadcast-pin', drives: 'bi-device-hdd-fill', app: 'bi-window-stack', other: 'bi-tools' },
+      compact: { fps: 'bi-speedometer2', cpu: 'bi-speedometer2', gpu: 'bi-badge-8k', ram: 'bi-diagram-3', psu: 'bi-lightning-charge', fans: 'bi-wind', network: 'bi-wifi', latency: 'bi-broadcast', drives: 'bi-hdd-stack', app: 'bi-speedometer2', other: 'bi-stars' },
+      wide: { fps: 'bi-graph-up-arrow', cpu: 'bi-cpu', gpu: 'bi-gpu-card', ram: 'bi-memory', psu: 'bi-plug', fans: 'bi-fan', network: 'bi-ethernet', latency: 'bi-broadcast', drives: 'bi-device-hdd', app: 'bi-activity', other: 'bi-sliders' },
+      terminal: { fps: 'bi-activity', cpu: 'bi-terminal-fill', gpu: 'bi-pc-display-horizontal', ram: 'bi-diagram-2-fill', psu: 'bi-battery-half', fans: 'bi-arrow-repeat', network: 'bi-router-fill', latency: 'bi-activity', drives: 'bi-device-ssd-fill', app: 'bi-terminal-fill', other: 'bi-braces-asterisk' },
+      rail: { fps: 'bi-layout-sidebar-inset', cpu: 'bi-cpu-fill', gpu: 'bi-gpu-card', ram: 'bi-memory', psu: 'bi-plug-fill', fans: 'bi-fan', network: 'bi-globe2', latency: 'bi-broadcast-pin', drives: 'bi-device-hdd-fill', app: 'bi-window-stack', other: 'bi-tools' },
+      glass: { fps: 'bi-droplet-half', cpu: 'bi-cpu', gpu: 'bi-gpu-card', ram: 'bi-diagram-3', psu: 'bi-lightning', fans: 'bi-wind', network: 'bi-wifi', latency: 'bi-activity', drives: 'bi-hdd-stack', app: 'bi-droplet-half', other: 'bi-stars' },
+      split: { fps: 'bi-grid-3x2-gap-fill', cpu: 'bi-cpu-fill', gpu: 'bi-gpu-card', ram: 'bi-memory', psu: 'bi-plug-fill', fans: 'bi-fan', network: 'bi-ethernet', latency: 'bi-broadcast', drives: 'bi-device-hdd', app: 'bi-grid-3x2-gap-fill', other: 'bi-sliders' },
+      status: { fps: 'bi-shield-check', cpu: 'bi-cpu-fill', gpu: 'bi-gpu-card', ram: 'bi-memory', psu: 'bi-plug-fill', fans: 'bi-fan', network: 'bi-globe-americas', latency: 'bi-activity', drives: 'bi-device-hdd-fill', app: 'bi-shield-check', other: 'bi-check2-circle' }
+    };
+    const fontScaleMap = { small: 0.92, medium: 1, large: 1.28, xlarge: 1.38, xxlarge: 1.5 };
+    const fontFamilyMap = {
+      segoe: "'Segoe UI', Tahoma, Geneva, Verdana, sans-serif",
+      arial: 'Arial, Helvetica, sans-serif',
+      verdana: 'Verdana, Geneva, sans-serif',
+      tahoma: "Tahoma, 'Segoe UI', sans-serif",
+      georgia: "Georgia, 'Times New Roman', serif",
+      calibri: "Calibri, Candara, 'Segoe UI', sans-serif",
+      trebuchet: "'Trebuchet MS', 'Segoe UI', sans-serif",
+      cambria: 'Cambria, Georgia, serif',
+      garamond: "Garamond, 'Times New Roman', serif",
+      consolas: "Consolas, 'Courier New', monospace",
+      monospace: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace"
+    };
+    const domState = {
+      structureKey: '',
+      rowsByKey: new Map(),
+      rowScrollByGroup: new Map(),
+      summaryMode: false,
+      viewMode: 'standard',
+      layoutPreset: 'balanced',
+      layoutSignature: '',
+      viewTransitionTimer: null,
+      viewTransitionDurationMs: 340,
+      ambientMotionTimer: null,
+      ambientMotionCursor: 0,
+      ambientMotionDurationMs: 4800,
+      pendingPayload: null,
+      renderFrame: null,
+      graphFrame: null,
+      graphGroups: null,
+      graphOrder: null,
+      resizable: false,
+      resizing: false,
+      layoutOverrides: {}
+    };
+    const motionVisibilityObserver = typeof IntersectionObserver === 'function'
+      ? new IntersectionObserver((entries) => {
+          entries.forEach((entry) => {
+            entry.target.classList.toggle('motion-in-view', entry.isIntersecting);
+          });
+        }, { rootMargin: '96px' })
+      : null;
+
+    function observeWebMotionTargets(root) {
+      if (!motionVisibilityObserver || !root) return;
+      root.querySelectorAll('.card .group-icon').forEach((icon) => {
+        if (icon.classList.contains('motion-observed')) return;
+        icon.classList.add('motion-observed');
+        motionVisibilityObserver.observe(icon);
+      });
+      document.body.classList.add('motion-visibility-ready');
+      scheduleWebAmbientIconMotion();
+    }
+
+    function scheduleWebAmbientIconMotion(delayMs = 250) {
+      if (domState.ambientMotionTimer !== null) clearTimeout(domState.ambientMotionTimer);
+      domState.ambientMotionTimer = setTimeout(runWebAmbientIconMotionCycle, Math.max(0, Number(delayMs) || 0));
+    }
+
+    function runWebAmbientIconMotionCycle() {
+      document.querySelectorAll('.ambient-icon-motion').forEach((icon) => {
+        icon.classList.remove('ambient-icon-motion');
+      });
+      if (document.body.classList.contains('app-inactive') || document.body.classList.contains('no-sensor-icon-animations')) {
+        scheduleWebAmbientIconMotion(Math.max(1000, domState.ambientMotionDurationMs));
+        return;
+      }
+
+      const icons = Array.from(document.querySelectorAll('.card .group-icon.motion-in-view'))
+        .filter((icon) => icon.offsetParent !== null && !icon.matches(':hover'));
+      if (icons.length) {
+        const icon = icons[domState.ambientMotionCursor % icons.length];
+        domState.ambientMotionCursor = (domState.ambientMotionCursor + 1) % icons.length;
+        icon.classList.add('ambient-icon-motion');
+      }
+      scheduleWebAmbientIconMotion(domState.ambientMotionDurationMs + 200);
+    }
+
+    function syncWebActivityState() {
+      const active = !document.hidden;
+      document.body.classList.toggle('app-inactive', !active);
+      if (active) scheduleWebAmbientIconMotion(100);
+      else if (domState.ambientMotionTimer !== null) clearTimeout(domState.ambientMotionTimer);
+    }
+
+    const SUMMARY_MODE_STORAGE_KEY = 'sirWebSummaryMode';
+
+    // Force web-summary mode OFF for browser view and ensure desktop summary default is unset
+    try {
+      localStorage.removeItem(SUMMARY_MODE_STORAGE_KEY);
+    } catch (e) {}
+    try {
+      // Clear desktop summary key only if not explicitly set (helps new-user default)
+      // Do not force-clear if users have an explicit preference stored as 'true' or 'false'.
+      const existing = localStorage.getItem(SUMMARY_MODE_KEY);
+      if (existing === null) localStorage.removeItem(SUMMARY_MODE_KEY);
+    } catch (e) {}
+
+    function normalizeViewMode(mode) {
+      const normalized = String(mode || '').trim().toLowerCase();
+      if (normalized === 'compact' || normalized === 'wide' || normalized === 'terminal' || normalized === 'rail' || normalized === 'glass' || normalized === 'split' || normalized === 'status') return normalized;
+      return 'standard';
+    }
+
+    function applyViewMode(mode) {
+      const nextMode = normalizeViewMode(mode);
+      if (domState.viewMode === nextMode) return;
+      domState.viewMode = nextMode;
+      document.body.classList.remove('view-compact', 'view-wide', 'view-terminal', 'view-rail', 'view-glass', 'view-split', 'view-status');
+      if (nextMode !== 'standard') {
+        document.body.classList.add('view-' + nextMode);
+      }
+    }
+
+    function normalizeWebAnimationSettings(settings) {
+      const source = settings && typeof settings === 'object' ? settings : {};
+      const speed = ['calm', 'standard', 'lively'].includes(String(source.speed || '').toLowerCase()) ? String(source.speed).toLowerCase() : 'standard';
+      const intensity = ['gentle', 'balanced', 'expressive'].includes(String(source.intensity || '').toLowerCase()) ? String(source.intensity).toLowerCase() : 'balanced';
+      return {
+        enabled: source.enabled !== false,
+        settingsDropdowns: source.settingsDropdowns !== false,
+        dialogs: source.dialogs !== false,
+        viewTransitions: source.viewTransitions !== false,
+        sensorIcons: source.sensorIcons !== false,
+        settingsIcons: source.settingsIcons !== false,
+        speed,
+        intensity
+      };
+    }
+
+    function applyWebAnimationSettings(settings) {
+      const normalized = normalizeWebAnimationSettings(settings);
+      const speedPresets = {
+        calm: { iconMs: 6200, focusMs: 650, viewMs: 440 },
+        standard: { iconMs: 4800, focusMs: 500, viewMs: 340 },
+        lively: { iconMs: 3600, focusMs: 380, viewMs: 260 }
+      };
+      const intensityPresets = {
+        gentle: { iconLift: .75, iconScale: 1.04, focusRotate: -4, focusScale: 1.1, viewDistance: 6, viewScale: .992 },
+        balanced: { iconLift: 1.5, iconScale: 1.08, focusRotate: -8, focusScale: 1.2, viewDistance: 10, viewScale: .985 },
+        expressive: { iconLift: 2.5, iconScale: 1.13, focusRotate: -12, focusScale: 1.28, viewDistance: 15, viewScale: .976 }
+      };
+      const speed = speedPresets[normalized.speed];
+      const intensity = intensityPresets[normalized.intensity];
+      const root = document.documentElement;
+      root.style.setProperty('--motion-icon-duration', speed.iconMs + 'ms');
+      root.style.setProperty('--motion-focus-duration', speed.focusMs + 'ms');
+      root.style.setProperty('--motion-view-duration', speed.viewMs + 'ms');
+      root.style.setProperty('--motion-icon-lift', intensity.iconLift + 'px');
+      root.style.setProperty('--motion-icon-scale', String(intensity.iconScale));
+      root.style.setProperty('--motion-focus-rotate', intensity.focusRotate + 'deg');
+      root.style.setProperty('--motion-focus-scale', String(intensity.focusScale));
+      root.style.setProperty('--motion-view-distance', intensity.viewDistance + 'px');
+      root.style.setProperty('--motion-view-scale', String(intensity.viewScale));
+      domState.viewTransitionDurationMs = speed.viewMs;
+      domState.ambientMotionDurationMs = speed.iconMs;
+      document.body.classList.toggle('no-view-animations', !normalized.enabled || !normalized.viewTransitions);
+      document.body.classList.toggle('no-sensor-icon-animations', !normalized.enabled || !normalized.sensorIcons);
+      scheduleWebAmbientIconMotion(100);
+      if (!normalized.enabled || !normalized.viewTransitions) {
+        document.body.classList.remove('web-view-to-summary', 'web-view-to-dashboard');
+        if (domState.viewTransitionTimer !== null) clearTimeout(domState.viewTransitionTimer);
+        domState.viewTransitionTimer = null;
+      }
+    }
+
+    function triggerWebViewTransition(toSummary) {
+      if (document.body.classList.contains('no-view-animations')) return;
+      const nextClass = toSummary ? 'web-view-to-summary' : 'web-view-to-dashboard';
+      document.body.classList.remove('web-view-to-summary', 'web-view-to-dashboard');
+      void document.body.offsetWidth;
+      document.body.classList.add(nextClass);
+      if (domState.viewTransitionTimer !== null) clearTimeout(domState.viewTransitionTimer);
+      domState.viewTransitionTimer = setTimeout(() => {
+        document.body.classList.remove(nextClass);
+        domState.viewTransitionTimer = null;
+      }, domState.viewTransitionDurationMs + 100);
+    }
+
+    function applyLayoutPreset(presetId, config) {
+      const supported = ['compact', 'balanced', 'wide', 'stacked', 'custom'];
+      const requested = String(presetId || '').toLowerCase();
+      const normalized = supported.includes(requested) ? requested : 'balanced';
+      const nextConfig = config && typeof config === 'object' ? config : {};
+      const minCardWidth = Math.min(900, Math.max(180, Number(nextConfig.minCardWidth) || 300));
+      const defaultCardWidth = Math.min(1200, Math.max(minCardWidth, Number(nextConfig.defaultCardWidth) || minCardWidth));
+      const cardHeight = Math.min(900, Math.max(220, Number(nextConfig.cardHeight) || 360));
+      const gap = Math.min(40, Math.max(0, Number(nextConfig.gap) || 14));
+      const root = document.documentElement;
+      const signature = [normalized, minCardWidth, defaultCardWidth, cardHeight, gap, nextConfig.stacked === true ? '1' : '0'].join('|');
+
+      if (domState.layoutSignature === signature) return;
+
+      domState.layoutPreset = normalized;
+      domState.layoutSignature = signature;
+      document.body.classList.toggle('layout-stacked', normalized === 'stacked' || nextConfig.stacked === true);
+      document.body.classList.toggle('layout-custom', normalized === 'custom');
+      root.style.setProperty('--layout-card-min-width', minCardWidth + 'px');
+      root.style.setProperty('--layout-card-default-width', defaultCardWidth + 'px');
+      root.style.setProperty('--layout-card-height', cardHeight + 'px');
+      root.style.setProperty('--layout-card-gap', gap + 'px');
+    }
+
+    function resolveGroupIconClass(group) {
+      const modeIcons = groupIconsByMode[domState.viewMode] || groupIconsByMode.standard;
+      return modeIcons[group] || groupIconsByMode.standard[group] || 'bi-circle-fill';
+    }
+
+    function escapeHtml(text) {
+      return String(text || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function makeSensorKey(group, sensorId) {
+      return group + '::' + sensorId;
+    }
+
+    function computeStructureKey(groups, orderedGroups, layout) {
+      return orderedGroups
+        .map((group) => {
+          const sensors = Array.isArray(groups[group]) ? groups[group] : [];
+          const rowKey = sensors.map((sensor) => String(sensor.id) + ':' + (sensor.expanded ? '1' : '0')).join(',');
+          const groupLayout = layout[group] || {};
+          return group + '#h' + (groupLayout.height || 0) + '#s' + (groupLayout.span || 0) + '#w' + (groupLayout.width || 0) + '#' + rowKey + '#summary:' + (domState.summaryMode ? '1' : '0') + '#view:' + domState.viewMode + '#layout:' + domState.layoutSignature;
+        })
+        .join('|');
+    }
+
+    function formatSummaryMetric(value, units, sensorName) {
+      const numeric = Number(value);
+      if (!Number.isFinite(numeric)) return '--';
+      const unitText = String(units || '').trim();
+      const nameText = String(sensorName || '').toLowerCase();
+      const isMemoryReading = nameText.includes('memory') || nameText.includes('vram') || nameText.includes('dedicated') || nameText.includes('dynamic');
+      const isNetworkTotal =
+        nameText.includes('total download') ||
+        nameText.includes('total upload') ||
+        nameText.includes('total dl') ||
+        nameText.includes('total up');
+
+      let displayValue = numeric;
+      let displayUnits = unitText;
+
+      if (isMemoryReading) {
+        const lowerUnits = unitText.toLowerCase();
+        let memoryMb = null;
+        if (lowerUnits === 'kb') {
+          memoryMb = numeric / 1024;
+        } else if (lowerUnits === 'mb') {
+          memoryMb = numeric;
+        } else if (lowerUnits === 'gb') {
+          memoryMb = Math.abs(numeric) >= 1024 ? numeric : (numeric * 1024);
+        } else if (lowerUnits === 'tb') {
+          memoryMb = numeric * 1024 * 1024;
+        }
+
+        if (Number.isFinite(memoryMb)) {
+          if (Math.abs(memoryMb) < 1024) {
+            displayValue = memoryMb;
+            displayUnits = 'MB';
+          } else {
+            displayValue = memoryMb / 1024;
+            displayUnits = 'GB';
+          }
+        }
+      }
+
+      if (isNetworkTotal) {
+        const lowerUnits = displayUnits.toLowerCase();
+        if (lowerUnits === 'mb' && Math.abs(displayValue) >= 1024) {
+          displayValue = displayValue / 1024;
+          displayUnits = 'GB';
+        }
+      }
+
+      const u = displayUnits.toLowerCase();
+      let decimals = 2;
+      if (!displayUnits) {
+        decimals = Math.abs(numeric) >= 100 ? 0 : 2;
+      } else if (u === 'rpm' || u === 'fps' || u === '%' || u === 'mhz' || u === 'khz' || u === 'hz') {
+        decimals = 0;
+      } else if (u === 'ms') {
+        decimals = 2;
+      } else if (u === 'gb' || u === 'mb' || u === 'kb' || u === 'tb' || u.includes('/s')) {
+        decimals = 2;
+      }
+      return displayValue.toFixed(decimals) + (displayUnits ? (' ' + escapeHtml(displayUnits)) : '');
+    }
+
+    function renderSummaryHtml(sensor) {
+      const summary = sensor && sensor.summary;
+      if (!summary || !Number.isFinite(Number(summary.count)) || Number(summary.count) <= 0) {
+        const sensorName = String((sensor && sensor.name) || '').toLowerCase();
+        const isStaticSummaryValue =
+          sensorName.includes('lan ip') ||
+          sensorName.includes('wan ip') ||
+          sensorName.includes('memory timing');
+        const numericValue = Number(sensor && sensor.value);
+        const hasNumericValue = Number.isFinite(numericValue);
+        if (isStaticSummaryValue || !hasNumericValue) {
+          const staticText = String((sensor && sensor.formatted) || '--').trim() || '--';
+          return '<div class="summary-line" data-summary-kind="value"><span class="summary-part"><span class="summary-label">Value</span><span class="summary-value" data-summary-value="current">' + escapeHtml(staticText) + '</span></span></div>';
+        }
+        return '<div class="summary-line" data-summary-kind="collecting">Collecting summary...</div>';
+      }
+
+      const units = sensor.units || '';
+      const minText = summary.minFormatted
+        ? escapeHtml(summary.minFormatted)
+        : formatSummaryMetric(summary.min, units, sensor.name);
+      const averageText = summary.averageFormatted
+        ? escapeHtml(summary.averageFormatted)
+        : formatSummaryMetric(summary.average, units, sensor.name);
+      const maxText = summary.maxFormatted
+        ? escapeHtml(summary.maxFormatted)
+        : formatSummaryMetric(summary.max, units, sensor.name);
+
+      return '<div class="summary-line" data-summary-kind="stats">' +
+        '<span class="summary-part"><span class="summary-label">Min</span><span class="summary-value" data-summary-value="min">' + minText + '</span></span>' +
+        '<span class="summary-sep">•</span>' +
+        '<span class="summary-part"><span class="summary-label">Avg</span><span class="summary-value" data-summary-value="average">' + averageText + '</span></span>' +
+        '<span class="summary-sep">•</span>' +
+        '<span class="summary-part"><span class="summary-label">Max</span><span class="summary-value" data-summary-value="max">' + maxText + '</span></span>' +
+      '</div>';
+    }
+
+    function getWebSummaryModel(sensor) {
+      const summary = sensor && sensor.summary;
+      if (summary && Number.isFinite(Number(summary.count)) && Number(summary.count) > 0) {
+        const units = sensor.units || '';
+        return {
+          kind: 'stats',
+          min: summary.minFormatted || formatSummaryMetric(summary.min, units, sensor.name),
+          average: summary.averageFormatted || formatSummaryMetric(summary.average, units, sensor.name),
+          max: summary.maxFormatted || formatSummaryMetric(summary.max, units, sensor.name)
+        };
+      }
+      const sensorName = String((sensor && sensor.name) || '').toLowerCase();
+      const isStaticSummaryValue = sensorName.includes('lan ip') || sensorName.includes('wan ip') || sensorName.includes('memory timing');
+      if (isStaticSummaryValue || !Number.isFinite(Number(sensor && sensor.value))) {
+        return { kind: 'value', current: String((sensor && sensor.formatted) || '--').trim() || '--' };
+      }
+      return { kind: 'collecting' };
+    }
+
+    function updateWebSummaryInPlace(holder, sensor) {
+      const line = holder && holder.querySelector('.summary-line');
+      const model = getWebSummaryModel(sensor);
+      if (!line || line.dataset.summaryKind !== model.kind) return false;
+      if (model.kind === 'collecting') return true;
+      const keys = model.kind === 'stats' ? ['min', 'average', 'max'] : ['current'];
+      for (let index = 0; index < keys.length; index += 1) {
+        const key = keys[index];
+        const value = line.querySelector('[data-summary-value="' + key + '"]');
+        if (!value) return false;
+        if (value.textContent !== model[key]) value.textContent = model[key];
+      }
+      return true;
+    }
+
+    function setSummaryMode(enabled, options) {
+      const opts = options || {};
+      const persist = opts.persist !== false;
+      const requested = !!enabled;
+      const changed = domState.summaryMode !== requested;
+      domState.summaryMode = requested;
+      document.body.classList.toggle('summary-mode', domState.summaryMode);
+      const button = document.getElementById('summaryModeToggle');
+      if (button) {
+        button.textContent = domState.summaryMode ? 'Exit Summary Mode' : 'Summary Mode';
+        button.classList.toggle('active', domState.summaryMode);
+      }
+      const resetButton = document.getElementById('summaryResetToggle');
+      if (resetButton) resetButton.hidden = !domState.summaryMode;
+      if (persist) {
+        try {
+          localStorage.setItem(SUMMARY_MODE_STORAGE_KEY, domState.summaryMode ? 'true' : 'false');
+        } catch (e) {}
+      }
+      if (changed && opts.animate !== false) triggerWebViewTransition(domState.summaryMode);
+    }
+
+    // Low Overhead feature removed; no-op placeholder removed.
+
+    function buildPath(points, width, height, padding) {
+      if (!Array.isArray(points) || points.length < 2) return '';
+      const values = points.map((p) => Number(p.value)).filter((v) => Number.isFinite(v));
+      if (values.length < 2) return '';
+
+      const min = Math.min.apply(null, values);
+      const max = Math.max.apply(null, values);
+      const range = (max - min) || 1;
+      const innerWidth = Math.max(1, width - (padding * 2));
+      const innerHeight = Math.max(1, height - (padding * 2));
+
+      return values
+        .map((value, index) => {
+          const x = padding + ((index / (values.length - 1)) * innerWidth);
+          const y = padding + (((max - value) / range) * innerHeight);
+          return (index === 0 ? 'M' : 'L') + x.toFixed(2) + ' ' + y.toFixed(2);
+        })
+        .join(' ');
+    }
+
+    function applySyncedSettings(settings) {
+      const root = document.documentElement;
+      if (!settings || typeof settings !== 'object') return;
+      const displayMode = settings.displayMode === 'light' ? 'light' : 'dark';
+      document.body.classList.toggle('display-light', displayMode === 'light');
+      document.body.classList.toggle('display-dark', displayMode === 'dark');
+      root.style.colorScheme = displayMode;
+
+      applyViewMode(settings.viewMode || 'standard');
+      const activeLayoutPreset = domState.summaryMode
+        ? (settings.summaryLayoutPreset || 'balanced')
+        : (settings.layoutPreset || 'balanced');
+      const activeLayoutConfig = domState.summaryMode
+        ? (settings.summaryLayoutConfig || {})
+        : (settings.layoutConfig || {});
+      applyLayoutPreset(activeLayoutPreset, activeLayoutConfig);
+
+      const palette = settings.palette || {};
+      if (palette.bgPrimary) root.style.setProperty('--bg-primary', palette.bgPrimary);
+      if (palette.bgSecondary) root.style.setProperty('--bg-secondary', palette.bgSecondary);
+      if (palette.bgTertiary) root.style.setProperty('--bg-tertiary', palette.bgTertiary);
+      if (palette.textPrimary) root.style.setProperty('--text-primary', palette.textPrimary);
+      if (palette.textSecondary) root.style.setProperty('--text-secondary', palette.textSecondary);
+      if (palette.sensorLabel) root.style.setProperty('--sensor-label-color', palette.sensorLabel);
+      else if (palette.textSecondary) root.style.setProperty('--sensor-label-color', palette.textSecondary);
+      if (palette.sensorValue) root.style.setProperty('--sensor-value-color', palette.sensorValue);
+      else if (palette.accentLight) root.style.setProperty('--sensor-value-color', palette.accentLight);
+      if (palette.iconColor) root.style.setProperty('--icon-color', palette.iconColor);
+      else if (palette.accentLight) root.style.setProperty('--icon-color', palette.accentLight);
+      if (palette.graphColor) root.style.setProperty('--graph-color', palette.graphColor);
+      else if (palette.accentLight) root.style.setProperty('--graph-color', palette.accentLight);
+      if (palette.blockHeaderColor) root.style.setProperty('--block-header-color', palette.blockHeaderColor);
+      else if (palette.accent) root.style.setProperty('--block-header-color', palette.accent);
+      if (palette.borderColor) root.style.setProperty('--border-color', palette.borderColor);
+      if (palette.accent) root.style.setProperty('--accent', palette.accent);
+      if (palette.accentLight) root.style.setProperty('--accent-light', palette.accentLight);
+
+      const scale = fontScaleMap[settings.fontSize] || 1;
+      root.style.setProperty('--font-scale', String(scale));
+      const fontFamily = fontFamilyMap[settings.fontFamily] || fontFamilyMap.segoe;
+      root.style.setProperty('--font-family', fontFamily);
+      root.style.setProperty('--value-font-family', settings.valueMonospace ? fontFamilyMap.monospace : fontFamily);
+      if (settings.fontBold) {
+        root.style.setProperty('--font-weight-regular', '600');
+        root.style.setProperty('--font-weight-bold', '750');
+      } else {
+        root.style.setProperty('--font-weight-regular', '500');
+        root.style.setProperty('--font-weight-bold', '700');
+      }
+      document.body.classList.toggle('no-glow', !!settings.disableGlow);
+      applyWebAnimationSettings(settings.animations);
+    }
+
+    function toLocalTime(ts) {
+      if (!ts) return '--';
+      return new Date(ts).toLocaleTimeString();
+    }
+
+    function buildWebGraphModel(sensor) {
+      if (!sensor || !sensor.expanded || !Array.isArray(sensor.history) || sensor.history.length < 2) return '';
+
+      const width = 280;
+      const height = 58;
+      const padding = 5;
+      const path = buildPath(sensor.history, width, height, padding);
+      const numeric = sensor.history.map((p) => Number(p.value)).filter((v) => Number.isFinite(v));
+      if (!path || !numeric.length) return '';
+
+      const unit = sensor.units ? ' ' + sensor.units : '';
+      return {
+        path: path,
+        minText: 'Min ' + Math.min.apply(null, numeric).toFixed(1) + unit,
+        nowText: 'Now ' + numeric[numeric.length - 1].toFixed(1) + unit,
+        maxText: 'Max ' + Math.max.apply(null, numeric).toFixed(1) + unit
+      };
+    }
+
+    function renderGraphHtml(sensor, graphModel) {
+      const model = graphModel || buildWebGraphModel(sensor);
+      if (!model) return '';
+
+      return '<svg class="graph" viewBox="0 0 280 58" preserveAspectRatio="none"><path class="graph-line" d="' + model.path + '"></path></svg>' +
+        '<div class="graph-meta"><span data-graph-value="min">' + escapeHtml(model.minText) + '</span><span data-graph-value="now">' + escapeHtml(model.nowText) + '</span><span data-graph-value="max">' + escapeHtml(model.maxText) + '</span></div>';
+    }
+
+    function updateWebGraphInPlace(refs, sensor) {
+      if (!refs || !refs.graphEl) return;
+      const model = buildWebGraphModel(sensor);
+      if (!model) {
+        if (refs.graphEl.childNodes.length) refs.graphEl.replaceChildren();
+        return;
+      }
+
+      const path = refs.graphEl.querySelector('.graph-line');
+      const min = refs.graphEl.querySelector('[data-graph-value="min"]');
+      const now = refs.graphEl.querySelector('[data-graph-value="now"]');
+      const max = refs.graphEl.querySelector('[data-graph-value="max"]');
+      if (!path || !min || !now || !max) {
+        refs.graphEl.innerHTML = renderGraphHtml(sensor, model);
+        return;
+      }
+      if (path.getAttribute('d') !== model.path) path.setAttribute('d', model.path);
+      if (min.textContent !== model.minText) min.textContent = model.minText;
+      if (now.textContent !== model.nowText) now.textContent = model.nowText;
+      if (max.textContent !== model.maxText) max.textContent = model.maxText;
+    }
+
+    function queueWebGraphRender(groups, orderedGroups) {
+      domState.graphGroups = groups;
+      domState.graphOrder = orderedGroups;
+      if (document.hidden || domState.summaryMode || domState.graphFrame !== null) return;
+      domState.graphFrame = requestAnimationFrame(() => {
+        domState.graphFrame = null;
+        if (document.hidden || domState.summaryMode) return;
+        const nextGroups = domState.graphGroups || {};
+        const nextOrder = domState.graphOrder || [];
+        domState.graphGroups = null;
+        domState.graphOrder = null;
+        nextOrder.forEach((group) => {
+          const sensors = Array.isArray(nextGroups[group]) ? nextGroups[group] : [];
+          sensors.forEach((sensor) => {
+            if (!sensor.expanded) return;
+            updateWebGraphInPlace(domState.rowsByKey.get(makeSensorKey(group, sensor.id)), sensor);
+          });
+        });
+      });
+    }
+
+    function rebuildGrid(groups, orderedGroups, layout, grid) {
+      domState.rowScrollByGroup.clear();
+      grid.querySelectorAll('.rows[data-group]').forEach((rowsEl) => {
+        domState.rowScrollByGroup.set(rowsEl.dataset.group, rowsEl.scrollTop || 0);
+      });
+
+      domState.rowsByKey.clear();
+      grid.innerHTML = '';
+      const gridStyles = getComputedStyle(grid);
+      const customLayout = domState.layoutPreset === 'custom';
+      const measuredColumns = Math.max(1, (gridStyles.gridTemplateColumns || '').split(' ').filter((track) => (parseFloat(track) || 0) > 1).length);
+      const columns = customLayout ? 36 : measuredColumns;
+      const gap = parseFloat(gridStyles.columnGap || gridStyles.gap || '10') || 10;
+      const containerWidth = Math.max(1, grid.clientWidth || window.innerWidth || 1200);
+      const columnWidth = Math.max(customLayout ? 1 : 120, (containerWidth - (gap * (columns - 1))) / columns);
+      const configuredMinWidth = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--layout-card-min-width')) || 180;
+      const configuredDefaultWidth = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--layout-card-default-width')) || configuredMinWidth;
+      const configuredHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--layout-card-height')) || 360;
+
+      orderedGroups.forEach((group) => {
+        const sensors = Array.isArray(groups[group]) ? groups[group] : [];
+        if (!sensors.length) return;
+
+        const card = document.createElement('section');
+        card.className = 'card';
+        const groupLayout = layout[group] || {};
+        const desiredWidth = Number(groupLayout.width);
+        const targetWidth = Number.isFinite(desiredWidth) && desiredWidth >= configuredMinWidth ? desiredWidth : configuredDefaultWidth;
+        if ((Number.isFinite(desiredWidth) && desiredWidth >= 180) || customLayout) {
+          const rawSpan = Math.round((targetWidth + gap) / (columnWidth + gap));
+          const webSpan = Math.min(Math.max(1, rawSpan), columns);
+          card.style.gridColumn = 'span ' + webSpan;
+        }
+        const desiredHeight = Number(groupLayout.height);
+        if (customLayout) {
+          const targetHeight = Number.isFinite(desiredHeight) && desiredHeight >= 220 && desiredHeight <= 900 ? desiredHeight : configuredHeight;
+          const rowSpan = Math.max(1, Math.round((targetHeight + gap) / (8 + gap)));
+          card.style.gridRow = 'span ' + rowSpan;
+          card.style.height = 'auto';
+        } else if (Number.isFinite(desiredHeight) && desiredHeight >= 220 && desiredHeight <= 900) {
+          card.style.height = desiredHeight + 'px';
+        }
+
+        const title = document.createElement('h3');
+        const iconClass = resolveGroupIconClass(group);
+        title.innerHTML = '<i class="bi ' + iconClass + ' group-icon" aria-hidden="true"></i><span>' + escapeHtml(groupLabels[group] || group) + '</span>';
+        card.appendChild(title);
+
+        const rowsWrap = document.createElement('div');
+        rowsWrap.className = 'rows';
+        rowsWrap.dataset.group = group;
+
+        sensors.forEach((sensor) => {
+          const sensorKey = makeSensorKey(group, sensor.id);
+          const row = document.createElement('div');
+          const alertClass = sensor.alertSeverity === 'critical'
+            ? ' row-alert-critical'
+            : (sensor.alertSeverity === 'warning' ? ' row-alert-warning' : '');
+          row.className = 'row' + alertClass;
+          row.dataset.sensorKey = sensorKey;
+
+          const rowMain = document.createElement('div');
+          rowMain.className = 'row-main';
+
+          const label = document.createElement('span');
+          label.className = 'label';
+          label.textContent = sensor.name || '--';
+
+          const value = document.createElement('span');
+          value.className = 'value';
+          value.textContent = sensor.formatted || '--';
+
+          rowMain.appendChild(label);
+          rowMain.appendChild(value);
+          row.appendChild(rowMain);
+
+          const graphHolder = document.createElement('div');
+          graphHolder.className = 'graph-holder';
+          const summaryHolder = document.createElement('div');
+          summaryHolder.className = 'summary-holder';
+
+          if (domState.summaryMode) {
+            summaryHolder.innerHTML = renderSummaryHtml(sensor);
+          }
+
+          row.appendChild(summaryHolder);
+          row.appendChild(graphHolder);
+
+          rowsWrap.appendChild(row);
+          domState.rowsByKey.set(sensorKey, { rowEl: row, valueEl: value, graphEl: graphHolder, summaryEl: summaryHolder, labelEl: label });
+        });
+
+        card.appendChild(rowsWrap);
+        if (customLayout && domState.resizable && !domState.summaryMode) {
+          attachResizeHandle(card, group, gap, columnWidth, columns);
+        }
+        grid.appendChild(card);
+
+        const previousScroll = domState.rowScrollByGroup.get(group) || 0;
+        rowsWrap.scrollTop = previousScroll;
+      });
+
+      observeWebMotionTargets(grid);
+    }
+
+    // Drag a card's corner to resize it (Custom layout); the size is saved in the app.
+    function attachResizeHandle(card, group, gap, columnWidth, columns) {
+      const handle = document.createElement('div');
+      handle.className = 'resize-handle';
+      handle.title = 'Drag to resize';
+      card.appendChild(handle);
+      handle.addEventListener('pointerdown', (event) => {
+        event.preventDefault();
+        handle.setPointerCapture(event.pointerId);
+        const start = card.getBoundingClientRect();
+        const startX = event.clientX;
+        const startY = event.clientY;
+        let width = start.width;
+        let height = start.height;
+        domState.resizing = true;
+        document.body.classList.add('card-resizing');
+        const move = (e) => {
+          width = Math.min(1600, Math.max(180, start.width + e.clientX - startX));
+          height = Math.min(900, Math.max(220, start.height + e.clientY - startY));
+          const span = Math.min(columns, Math.max(1, Math.round((width + gap) / (columnWidth + gap))));
+          card.style.gridColumn = 'span ' + span;
+          card.style.gridRow = 'span ' + Math.max(1, Math.round((height + gap) / (8 + gap)));
+        };
+        const up = () => {
+          handle.removeEventListener('pointermove', move);
+          handle.removeEventListener('pointerup', up);
+          handle.removeEventListener('pointercancel', up);
+          domState.resizing = false;
+          document.body.classList.remove('card-resizing');
+          const size = { width: Math.round(width), height: Math.round(height) };
+          domState.layoutOverrides[group] = size;
+          domState.structureKey = '';
+          const tokenSuffix = authToken ? ('?token=' + encodeURIComponent(authToken)) : '';
+          fetch('/api/layout' + tokenSuffix, {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ group: group, width: size.width, height: size.height })
+          }).catch(() => {});
+        };
+        handle.addEventListener('pointermove', move);
+        handle.addEventListener('pointerup', up);
+        handle.addEventListener('pointercancel', up);
+      });
+    }
+
+    function updateGridValues(groups, orderedGroups) {
+      orderedGroups.forEach((group) => {
+        const sensors = Array.isArray(groups[group]) ? groups[group] : [];
+        sensors.forEach((sensor) => {
+          const sensorKey = makeSensorKey(group, sensor.id);
+          const refs = domState.rowsByKey.get(sensorKey);
+          if (!refs) return;
+          if (refs.rowEl) {
+            refs.rowEl.classList.remove('row-alert-warning', 'row-alert-critical');
+            if (sensor.alertSeverity === 'critical') refs.rowEl.classList.add('row-alert-critical');
+            else if (sensor.alertSeverity === 'warning') refs.rowEl.classList.add('row-alert-warning');
+          }
+
+          const nextLabel = sensor.name || '--';
+          const nextValue = sensor.formatted || '--';
+          if (refs.labelEl.textContent !== nextLabel) refs.labelEl.textContent = nextLabel;
+          if (!domState.summaryMode && refs.valueEl.textContent !== nextValue) refs.valueEl.textContent = nextValue;
+
+          if (domState.summaryMode) {
+            if (!updateWebSummaryInPlace(refs.summaryEl, sensor)) refs.summaryEl.innerHTML = renderSummaryHtml(sensor);
+            if (refs.graphEl.childNodes.length) refs.graphEl.replaceChildren();
+          } else {
+            if (refs.summaryEl.childNodes.length) refs.summaryEl.replaceChildren();
+          }
+        });
+      });
+    }
+
+    function render(payload) {
+      const meta = document.getElementById('meta');
+      const grid = document.getElementById('grid');
+      if (!payload || typeof payload !== 'object') {
+        meta.textContent = 'No payload available';
+        grid.innerHTML = '<div class="empty">No data</div>';
+        return;
+      }
+
+      const rawMode = String(payload.mode || '').toLowerCase();
+      const modeLabel = rawMode === 'builtin' ? 'Built-in Sensors' : (rawMode === 'msi' ? 'Shared Memory' : (payload.mode || 'N/A'));
+      const version = String(payload.version || APP_VERSION || 'N/A').trim() || 'N/A';
+      meta.textContent = 'Mode: ' + modeLabel + ' | Version: ' + version + ' | Updated: ' + toLocalTime(payload.updatedAt);
+
+      if (!domState.initializedSummaryMode) {
+        let initialSummaryMode = false;
+        try {
+          const stored = localStorage.getItem(SUMMARY_MODE_STORAGE_KEY);
+          if (stored === 'true') {
+            initialSummaryMode = true;
+          } else {
+            initialSummaryMode = false;
+          }
+        } catch (e) {
+          initialSummaryMode = false;
+        }
+
+        setSummaryMode(initialSummaryMode, { animate: false });
+        const summaryToggle = document.getElementById('summaryModeToggle');
+        if (summaryToggle) {
+          summaryToggle.addEventListener('click', () => {
+            setSummaryMode(!domState.summaryMode);
+            domState.structureKey = '';
+            render(payload);
+          });
+        }
+        domState.initializedSummaryMode = true;
+      }
+
+      applySyncedSettings(payload.settings || {});
+      const groups = payload.groups || {};
+      domState.resizable = !!(payload.settings && payload.settings.resizable);
+      let layout = domState.summaryMode
+        ? ((payload.settings && payload.settings.summaryGroupLayout) ? payload.settings.summaryGroupLayout : {})
+        : ((payload.settings && payload.settings.groupLayout) ? payload.settings.groupLayout : {});
+      if (!domState.summaryMode) {
+        // Keep a just-dragged size until the app has saved it.
+        const merged = Object.assign({}, layout);
+        Object.keys(domState.layoutOverrides).forEach((group) => {
+          const local = domState.layoutOverrides[group];
+          const saved = layout[group] || {};
+          if (Math.round(saved.width) === local.width && Math.round(saved.height) === local.height) {
+            delete domState.layoutOverrides[group];
+          } else {
+            merged[group] = Object.assign({}, saved, local);
+          }
+        });
+        layout = merged;
+      }
+      const orderedGroups = domState.summaryMode
+        ? (Array.isArray(payload.settings && payload.settings.summaryGroupOrder) ? payload.settings.summaryGroupOrder : groupOrder)
+        : (Array.isArray(payload.settings && payload.settings.groupOrder) ? payload.settings.groupOrder : groupOrder);
+
+      const structureKey = computeStructureKey(groups, orderedGroups, layout) + '#resizable:' + (domState.resizable ? '1' : '0');
+      if (structureKey !== domState.structureKey && !domState.resizing) {
+        domState.structureKey = structureKey;
+        rebuildGrid(groups, orderedGroups, layout, grid);
+      }
+
+      updateGridValues(groups, orderedGroups);
+      queueWebGraphRender(groups, orderedGroups);
+    }
+
+    function queueWebRender(payload) {
+      domState.pendingPayload = payload;
+      if (document.hidden || domState.renderFrame !== null) return;
+      domState.renderFrame = requestAnimationFrame(() => {
+        domState.renderFrame = null;
+        const nextPayload = domState.pendingPayload;
+        domState.pendingPayload = null;
+        render(nextPayload);
+      });
+    }
+
+    const authToken = new URLSearchParams(location.search).get('token') || '';
+    let loading = false;
+    window.addEventListener('resize', () => {
+      domState.structureKey = '';
+    });
+    async function load() {
+      if (loading || document.hidden) return;
+      loading = true;
+      try {
+        const summaryParam = domState.summaryMode ? '1' : '0';
+        const tokenSuffix = authToken ? ('&token=' + encodeURIComponent(authToken)) : '';
+        const response = await fetch('/api/monitor?summary=' + summaryParam + tokenSuffix, { cache: 'no-store' });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const payload = await response.json();
+        queueWebRender(payload);
+      } catch (err) {
+        let msg = '' + (err && (err.message || err.toString()) || 'Unknown error');
+        if (/networkerror|failed to fetch|network request failed|typeerror/i.test(msg)) {
+          msg = 'Disconnected from host';
+        } else if (!/^web monitor error:/i.test(msg)) {
+          msg = 'Web monitor error: ' + msg;
+        }
+        document.getElementById('meta').innerHTML = '<span class="error">' + msg + '</span>';
+      } finally {
+        loading = false;
+      }
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      syncWebActivityState();
+      if (!document.hidden) {
+        if (domState.pendingPayload) queueWebRender(domState.pendingPayload);
+        load();
+      }
+    });
+    const summaryResetButton = document.getElementById('summaryResetToggle');
+    if (summaryResetButton) {
+      summaryResetButton.addEventListener('click', () => {
+        const tokenSuffix = authToken ? ('?token=' + encodeURIComponent(authToken)) : '';
+        fetch('/api/session/reset' + tokenSuffix, { method: 'POST', cache: 'no-store' }).catch(() => {});
+      });
+    }
+    syncWebActivityState();
+    load();    setInterval(load, 1000);
+  </script>
+</body>
+</html>

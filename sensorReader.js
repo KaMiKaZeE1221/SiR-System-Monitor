@@ -9,6 +9,7 @@ const RTSSReader = require('./rtssReader');
 const HOST_RETRY_DELAY_MS = 1500;
 const ENHANCED_INITIAL_SNAPSHOT_TIMEOUT_MS = 12000;
 const ENHANCED_WARM_SNAPSHOT_TIMEOUT_MS = 9000;
+const FAN_CONTROL_ACTIVE_SNAPSHOT_TIMEOUT_MS = 30000;
 // Enhanced discovery can take around nine seconds after a 12-second timeout.
 // Keep the last valid values long enough for a killed host to be replaced so a
 // transient recovery does not blank every card on the dashboard.
@@ -265,6 +266,9 @@ class BuiltinSensorHostClient {
 
     const id = this.nextRequestId++;
     const requestChild = this.child;
+    const fanControlActive = this.fanControlConfiguration?.enabled === true &&
+      Array.isArray(this.fanControlConfiguration?.channels) &&
+      this.fanControlConfiguration.channels.some((channel) => String(channel?.mode || 'default') !== 'default');
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
@@ -273,7 +277,7 @@ class BuiltinSensorHostClient {
         reject(timeoutError);
       }, enhanced
         ? (this.currentHostSnapshotCount > 0
-          ? ENHANCED_WARM_SNAPSHOT_TIMEOUT_MS
+          ? (fanControlActive ? FAN_CONTROL_ACTIVE_SNAPSHOT_TIMEOUT_MS : ENHANCED_WARM_SNAPSHOT_TIMEOUT_MS)
           : ENHANCED_INITIAL_SNAPSHOT_TIMEOUT_MS)
         : 5000);
       this.pending.set(id, { resolve, reject, timer });

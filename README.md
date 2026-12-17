@@ -6,7 +6,6 @@
     <a href="#requirements"><img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&amp;logo=windows"></a>
     <a href="./LICENSE.txt"><img alt="GNU GPL v3" src="https://img.shields.io/badge/license-GPL--3.0-3DA639?style=for-the-badge"></a>
   </p>
-	<p>Please Note, Images might not exactly reflect the current version...</p>
   <p>
     <a href="https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest">Download</a> ·
     <a href="./CHANGELOG.md">What's new</a> ·
@@ -21,6 +20,18 @@
 
 SiR System Monitor is an open-source Windows desktop app that combines live system telemetry, a configurable sensor dashboard, an on-screen display, alerts, and an optional browser monitor. Its bundled collector handles everyday monitoring without requiring another hardware-monitoring app to remain open.
 
+> [!IMPORTANT]
+> Two experimental Rust paths now live beside the stable Electron application. The [Tauri compatibility rebuild](./rust-rewrite/README.md) carries the mature interface and feature set, while the new [native Rust renderer](./rust-native/README.md) removes WebView2 entirely to deliver the memory reduction expected from a Rust rewrite. The stable 1.4.1 build remains the supported release until the native renderer reaches feature and hardware parity.
+
+## Native Rust beta (2.0.0-beta.1)
+
+The native Rust build is available as a **pre-release** on the [Releases page](https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases). It looks and works like the Electron app but runs without WebView2/Edge, so it uses a fraction of the memory.
+
+- Download `SiR-System-Monitor-Native-Setup-2.0.0-beta.1.exe` from the pre-release. It installs beside the Electron app rather than replacing it.
+- Bring your setup across with **Settings → Import**: backups exported from 1.4.x are converted automatically.
+- Updates come from the same `latest.yml` release feed; the app verifies the installer's SHA-512 before running it.
+- Build it yourself from the repository root with `scripts\build-rust-native.ps1`, and the installer with `scripts\build-rust-native-installer.ps1` (needs Rust, the .NET Framework build tools for the sensor host, and NSIS 3). See [`rust-native/README.md`](./rust-native/README.md) and [`rust-native/PARITY.md`](./rust-native/PARITY.md).
+
 ## At a glance
 
 | | |
@@ -33,7 +44,7 @@ SiR System Monitor is an open-source Windows desktop app that combines live syst
 | **Guarded fan control** | Opt-in manual levels and temperature curves for explicitly supported writable channels, including curves driven by one sensor or the average of two. |
 | **App telemetry** | Monitor SiR's own CPU/RAM use, uptime, process/window counts, refresh timing, sensor counts, active alerts, and Web Monitor connections. |
 | **Built-in diagnostics** | Run support-oriented checks, copy a combined report, or create a privacy-scrubbed ZIP support bundle directly from the app. |
-| **Layered crash recovery** | Automatically restarts a stalled sensor collector, reloads a failed dashboard/GPU renderer, or relaunches the full app after an unrecoverable crash. |											 
+| **Layered crash recovery** | Automatically restarts a stalled sensor collector, reloads a failed dashboard/GPU renderer, or relaunches the full app after an unrecoverable crash. |
 | **Configurable motion** | Independently control settings, dialog, Summary transition, and sensor-card icon animations, with matching Web Monitor behavior. |
 | **Profiles and portability** | Save named profiles or export the complete setup to JSON for backup and transfer. |
 
@@ -43,9 +54,14 @@ Sensor groups include **FPS, CPU, GPU, Memory, PSU, Fans, Network, Ping, Drives,
 
 - Separated fan-safety evaluation from low-level sensor refreshes so a blocked hardware device cannot also block fan recovery.
 - Added bounded fan-control leases: stalled refreshes and expired app heartbeats return claimed channels to BIOS/automatic control before the native collector is restarted.
-- Changed missing-temperature and low-RPM failsafes to use a short 100% safety attempt, then release the channel to firmware control if the fault persists.
+- Changed missing selected-temperature handling to return directly to BIOS and resume the saved curve on recovery; the optional low-RPM recovery pulse remains separately configurable.
 - Fixed disappearing fan-control sensors retaining their last software duty, including cases where the retained value was 100%.
 - Improved warm sensor-host recovery and timeout logs so a stalled hardware family can be identified from the readable log.
+- Corrected CPU core clocks for live BCLK overclocks when a hardware reading is still normalized to a fixed 100 MHz reference, without double-scaling already-correct readings.
+- Added an optional, persisted low-RPM recovery-pulse switch for fans with zero-RPM operation or unreliable RPM telemetry; the remaining temperature, heartbeat, stale-data, shutdown, and BIOS fallback protections stay active.
+- Kept sensor polling and fan-control leases alive while Windows turns off the display, preventing display power saving from triggering a false 100% fan failsafe.
+- Protected normal and Summary card positions and sizes when entering or leaving Fan Control, including custom layouts that were previously vulnerable to hidden zero-width measurements.
+- Made Discord status react immediately with a single **Connecting** state and one shared connection attempt while Discord completes its IPC handshake.
 
 See the [full changelog](./CHANGELOG.md) for every change and fix.
 
@@ -115,11 +131,10 @@ Each eligible channel can remain on **BIOS / Automatic**, use a fixed **Manual P
 
 The workspace is divided into compact **Controls** and a dedicated **Curve Studio**. Each fan card can be minimized to its name, hardware, command/RPM meters, and duty bar, or hidden completely and restored through **Show hidden fans**. Curve Studio can also be minimized. Select the Global Curve or any writable fan, drag graph points or enter exact values, add or remove points for a two-to-eight-node response, choose one or two temperature inputs, and assign the result. Resetting a curve restores the default response shape while keeping its selected sources and safety limits. Names, offsets, visibility, collapse state, and curves are included in local settings, named profiles, and JSON imports/exports. The interface and implementation are original to SiR System Monitor and do not reuse third-party application code or visual assets.
 
-Fan policy runs inside the persistent sensor host, so it continues while the dashboard is minimized. Normal curve movement is rate-limited and respects a configurable safe minimum. A missing temperature source, emergency temperature, or detected low-RPM stall requests 100%. If SiR's heartbeat expires, fan control is disabled, the host restarts, or the app closes normally, claimed channels return to their default firmware mode. Pump, AIO, and PSU controls are deliberately protected in V1.3.7. AMD ADLX control targets compatible Radeon RX 5000/6000/7000 GPUs with Adrenalin 22.7.1 or newer.
+Fan policy runs inside the persistent sensor host, so it continues while the dashboard is minimized. Normal curve movement is rate-limited and respects a configurable safe minimum. Brief whole-snapshot delays retain the last valid fan command instead of creating a false thermal emergency. If any temperature source required by a selected curve cannot be read, that fan returns directly to BIOS/automatic control and its saved curve resumes automatically when the source recovers. A real emergency temperature still requests 100%, while the optional low-RPM recovery pulse can be disabled for zero-RPM fans or unreliable tachometers. If SiR's heartbeat genuinely expires, a sensor read remains stalled beyond its grace period, fan control is disabled, the host restarts, or the app closes normally, claimed channels return to their default firmware mode. Pump, AIO, and PSU controls are deliberately protected in V1.3.7. AMD ADLX control targets compatible Radeon RX 5000/6000/7000 GPUs with Adrenalin 22.7.1 or newer.
 
 > [!WARNING]
 > Fan control is hardware-dependent and experimental. Verify the displayed header and RPM response before relying on a curve, avoid running competing fan-control utilities, and keep firmware fan protection configured.
-
 
 ## Diagnostics and support reports
 
@@ -136,7 +151,7 @@ Only one check runs at a time. Longer checks can be cancelled, and every result 
 
 **Create Support Bundle** first shows a theme-aware warning, then clears the results box and runs all six checks sequentially. Passes, failures, and timeouts are all retained in the report; an explicit cancellation stops the suite and does not create a ZIP. After all checks finish, the app asks where to save a privacy-scrubbed bundle containing the diagnostic results, a fresh system report, settings, sensor catalogue, runtime state, and the sanitized tail of the readable log when logging is enabled.
 
-Crash recovery itself is always active. Optional readable logging is available under **App Behavior → Recovery & Logging**. It writes a rotating `Logs\logs.txt` beside the installed or portable executable when that location is writable, displays the exact active path, and falls back to the current user's SiR app-data directory when Windows protects the installation folder. Logs rotate at 5 MB with three older files retained.
+Crash recovery itself is always active. Optional readable logging is available under **App Behavior → Recovery & Logging**. It records a concise activity timeline covering startup and hardware context, sensor discovery counts and enhanced-collector phases, selected providers and FPS capture state, slow sensor reads, recovery actions, Web Monitor and overlay state, fan-control configuration, profile/settings operations, diagnostics, and support bundles. It deliberately does not write live sensor readings every refresh, keeping the log readable and lightweight. The logger writes a rotating `Logs\logs.txt` beside the installed or portable executable when that location is writable, displays the exact active path, and falls back to the current user's SiR app-data directory when Windows protects the installation folder. Logs rotate at 5 MB with three older files retained.
 
 ## Dashboard and appearance
 
@@ -253,8 +268,13 @@ Automatic startup checks can be disabled. If a release does not include the meta
 
 Open **Settings → App Behavior → Performance** to inspect the current hardware-acceleration state and Chromium cache size. **Disable hardware acceleration** is a restart-required compatibility option for GPU-driver or rendering problems; acceleration should normally remain enabled for the best interface performance. The same preference is retained in profiles and settings exports.
 
+### Rust rewrite memory findings
+
+Whole-process-tree measurements showed that changing the desktop host from Electron to Tauri did not remove Chromium's memory cost; it moved that cost into WebView2 browser, renderer, GPU, and utility processes. On the development system, the optimized Tauri compatibility build used **579.8 MB working set / 375 MB private memory across 12 processes** with the normal collector set active.
+
+The first live [native Rust renderer](./rust-native/README.md) displayed the same standard sensor snapshot without starting WebView2 and measured **202.5 MB working set / 223.5 MB private memory across 5 processes**. These figures are a single-system comparison rather than a universal guarantee, but they are why the native renderer is now the long-term replacement path. The Tauri build remains useful as a complete behavior and visual reference during migration.
+
 **Clear App Cache** removes regenerable web-resource and compiled-code caches. It does not remove profiles, layouts, sensor selections, custom names, alerts, or other saved settings.
-																																										  
 
 ## Troubleshooting
 
@@ -304,6 +324,10 @@ Open **Settings → App Behavior → Performance** to inspect the current hardwa
 
 <table>
   <tr>
+    <td width="50%"><img src="./Screenshots/SiR_System_Monitor_Settings_Layout_1.3.0.png" alt="Independent normal and Summary Mode layout settings"><br><sub><strong>Independent layouts</strong> — choose or customize normal and Summary cards separately</sub></td>
+    <td width="50%"><img src="./Screenshots/SiR_System_Monitor_Settings_Overlay_1.3.0.png" alt="Redesigned on-screen overlay settings"><br><sub><strong>Overlay editor</strong> — placement, sizing, content, ordering, and colors in one workspace</sub></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="./Screenshots/SiR_System_Monitor_SummaryView.png" alt="Summary Mode"><br><sub><strong>Summary Mode</strong> — live minimum and maximum values</sub></td>
     <td width="50%"><img src="./Screenshots/SiR_System_Monitor_SensorSelection.png" alt="Sensor Selection settings"><br><sub><strong>Sensor Selection</strong> — choose, rename, and arrange readings</sub></td>
   </tr>
@@ -333,6 +357,54 @@ Open **Settings → App Behavior → Performance** to inspect the current hardwa
 </details>
 
 More screenshots are available in the [Imgur album](https://imgur.com/a/pkG1Cyb).
+
+## Build from source
+
+### Prerequisites
+
+- Windows 10 or 11, 64-bit
+- A current Node.js LTS release and npm
+- Windows PowerShell
+- The 64-bit .NET Framework C# compiler at `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`
+- Internet access on the first sensor-host build to download the pinned LibreHardwareMonitor 0.9.6 archive
+
+### Run locally
+
+```powershell
+git clone https://github.com/KaMiKaZeE1221/SiR-System-Monitor.git
+Set-Location SiR-System-Monitor
+npm ci
+npm start
+```
+
+`npm start` builds the bundled sensor host before launching Electron.
+
+### Useful commands
+
+| Command | Purpose |
+|---|---|
+| `npm start` | Build the sensor host and run the app. |
+| `npm run test:sensors` | Build and run the hardware catalogue and sensor-host integration tests. |
+| `npm run test:sensors:enhanced` | Exercise the enhanced sensor path. |
+| `npm run test:sensors:startup` | Measure staged sensor startup behavior. |
+| `npm run test:layout` | Verify desktop and Web Monitor layout presets. |
+| `npm run test:diagnostics-ui` | Verify the end-user diagnostics allowlist, runner, and UI. |
+| `npm run test:version` | Verify version consistency across release files. |
+| `npm run dist:win` | Build the Windows installer and portable package. |
+
+### Project map
+
+```text
+main.js           Electron main process, windows, tray, updates, and web server
+app.js            Dashboard behavior, settings, profiles, and sensor rendering
+diagnosticsCatalog.js  Allowlisted end-user diagnostic checks and fixed arguments
+sensorReader.js   Built-in collector and optional provider aggregation
+rtssReader.js     RTSS, AIDA64, HWiNFO, and LHM shared-memory compatibility
+sensor-host/      Bundled native sensor collector source and hardware registry
+overlay.*         On-screen overlay window, behavior, and styling
+scripts/          Build, test, benchmark, and release helpers
+Screenshots/      README and project screenshots
+```
 
 ## License
 

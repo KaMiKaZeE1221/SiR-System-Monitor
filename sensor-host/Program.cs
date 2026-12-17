@@ -365,7 +365,7 @@ namespace SiR.SensorHost
         private const double DirectPsuSnapshotRetentionSeconds = 15;
         private const double FanControlHeartbeatTimeoutSeconds = 7;
         private const double FanSensorRefreshTimeoutSeconds = 7;
-        private const double FanSourceFailsafeSeconds = 5;
+        private const double FanSnapshotReadGraceSeconds = 25;
         private const double FanStallFailsafeSeconds = 5;
         private const double FanStallReleaseSeconds = 10;
         private readonly bool _enhancedRequested;
@@ -388,10 +388,11 @@ namespace SiR.SensorHost
         private readonly Dictionary<string, double> _lastFanControlTemperature = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, DateTime> _lastFanControlAppliedAt = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, DateTime> _fanStallStartedAt = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, DateTime> _fanSourceMissingStartedAt = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, FanControlRuntimeState> _fanControlRuntime = new Dictionary<string, FanControlRuntimeState>(StringComparer.OrdinalIgnoreCase);
         private Dictionary<string, ISensor> _latestFanSensorMap = new Dictionary<string, ISensor>(StringComparer.OrdinalIgnoreCase);
         private DateTime _lastFanSensorRefreshAt = DateTime.MinValue;
+        private int _snapshotReadInProgress;
+        private long _snapshotReadStartedAtUtcTicks;
         private readonly UpdateVisitor _updateVisitor = new UpdateVisitor();
         private PerformanceCounter _memoryReadActivity;
         private PerformanceCounter _memoryWriteActivity;
@@ -498,6 +499,10 @@ namespace SiR.SensorHost
 
         public Snapshot ReadSnapshot()
         {
+            Interlocked.Exchange(ref _snapshotReadStartedAtUtcTicks, DateTime.UtcNow.Ticks);
+            Interlocked.Exchange(ref _snapshotReadInProgress, 1);
+            try
+            {
             List<SensorRecord> sensors = new List<SensorRecord>();
             List<FanControlCapability> fanControls = new List<FanControlCapability>();
             AddCpuAndMemorySensors(sensors);
@@ -591,6 +596,11 @@ namespace SiR.SensorHost
                 fanControls = fanControls,
                 diagnostics = diagnostics
             };
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _snapshotReadInProgress, 0);
+            }
         }
 
         public void UpdateFanControlConfiguration(FanControlConfiguration configuration)
@@ -1107,7 +1117,7 @@ namespace SiR.SensorHost
                 {
                     _latestFanSensorMap = sensorMap;
                     _lastFanSensorRefreshAt = DateTime.UtcNow;
-                    EvaluateFanControlsLocked(sensorMap);
+                    EvaluateFanControlsLocked(sensorMap, true);
                     foreach (Computer computer in computers)
                     {
                         foreach (IHardware hardware in computer.Hardware)
@@ -1293,7 +1303,6 @@ namespace SiR.SensorHost
             if (!preserveFaultTracking)
             {
                 _fanStallStartedAt.Remove(controlId);
-                _fanSourceMissingStartedAt.Remove(controlId);
             }
             _fanControlRuntime[controlId] = new FanControlRuntimeState { Status = status };
         }
@@ -1308,13 +1317,21 @@ namespace SiR.SensorHost
             }
         }
 
-        private void EvaluateFanControlsLocked(Dictionary<string, ISensor> sensorMap)
+        private void EvaluateFanControlsLocked(Dictionary<string, ISensor> sensorMap, bool sensorMapJustRefreshed = false)
         {
             DateTime now = DateTime.UtcNow;
+            bool snapshotReadInProgress = Volatile.Read(ref _snapshotReadInProgress) == 1;
+            long snapshotStartedAtTicks = Interlocked.Read(ref _snapshotReadStartedAtUtcTicks);
+            double snapshotReadSeconds = snapshotReadInProgress && snapshotStartedAtTicks > 0
+                ? (now - new DateTime(snapshotStartedAtTicks, DateTimeKind.Utc)).TotalSeconds
+                : 0;
+            bool snapshotReadGraceActive = snapshotReadInProgress && snapshotReadSeconds <= FanSnapshotReadGraceSeconds;
             bool heartbeatStale = _fanControlConfiguration.enabled &&
+                !snapshotReadInProgress &&
                 _lastFanControlHeartbeat != DateTime.MinValue &&
                 (now - _lastFanControlHeartbeat).TotalSeconds > FanControlHeartbeatTimeoutSeconds;
             bool sensorRefreshStale = _fanControlConfiguration.enabled &&
+                !snapshotReadGraceActive &&
                 _lastFanSensorRefreshAt != DateTime.MinValue &&
                 (now - _lastFanSensorRefreshAt).TotalSeconds > FanSensorRefreshTimeoutSeconds;
             if (!_fanControlConfiguration.enabled || heartbeatStale || sensorRefreshStale)
@@ -1325,6 +1342,15 @@ namespace SiR.SensorHost
                         ? "Returned to BIOS: sensor refresh stalled."
                         : "BIOS / automatic";
                 RestoreAllFanControlsLocked(sensorMap, status);
+                _lastFanControlEvaluation = now;
+                return;
+            }
+            if (snapshotReadGraceActive && !sensorMapJustRefreshed)
+            {
+                // Standard/network enumeration can block before enhanced
+                // temperatures are refreshed. Keep the last valid command
+                // untouched until fresh fan-source data arrives or the
+                // bounded snapshot grace period expires.
                 _lastFanControlEvaluation = now;
                 return;
             }
@@ -1376,28 +1402,14 @@ namespace SiR.SensorHost
 
                     if (!primaryAvailable || !secondaryAvailable)
                     {
-                        DateTime missingStarted;
-                        if (!_fanSourceMissingStartedAt.TryGetValue(controlId, out missingStarted))
-                        {
-                            missingStarted = now;
-                            _fanSourceMissingStartedAt[controlId] = missingStarted;
-                        }
-                        if ((now - missingStarted).TotalSeconds >= FanSourceFailsafeSeconds)
-                        {
-                            RestoreFanControlLocked(
-                                controlId,
-                                controlSensor,
-                                "Returned to BIOS: selected temperature sensor remained unavailable.",
-                                true);
-                            continue;
-                        }
-                        requestedPercent = 100;
-                        immediateSafetyResponse = true;
-                        status = "Failsafe 100%: selected temperature sensor is unavailable (temporary).";
+                        RestoreFanControlLocked(
+                            controlId,
+                            controlSensor,
+                            "Returned to BIOS: selected temperature sensor is unavailable; saved curve will resume automatically.");
+                        continue;
                     }
                     else
                     {
-                        _fanSourceMissingStartedAt.Remove(controlId);
                         double temperature = primary.Value.Value;
                         if (secondaryRequired)
                             temperature = (temperature + secondary.Value.Value) / 2.0;
