@@ -547,6 +547,19 @@ fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
 
 /// Header pill button: optional icon + bold label, green fill when active.
 pub fn pill_button(ui: &mut Ui, theme: &Theme, glyph: &str, label: &str, active: bool) -> Response {
+    pill_button_with_action(ui, theme, glyph, label, active, None).0
+}
+
+/// A header pill with an optional trailing icon after a divider (Electron's
+/// `.web-monitor-open-icon`). Returns the response and whether the trailing icon was clicked.
+pub fn pill_button_with_action(
+    ui: &mut Ui,
+    theme: &Theme,
+    glyph: &str,
+    label: &str,
+    active: bool,
+    trailing: Option<&str>,
+) -> (Response, bool) {
     let font = Theme::fixed_bold(15.0);
     let icon_font = Theme::fixed_icon(16.0);
     let icon_width = if glyph.is_empty() {
@@ -555,8 +568,14 @@ pub fn pill_button(ui: &mut Ui, theme: &Theme, glyph: &str, label: &str, active:
         text_width(ui, glyph, icon_font.clone()) + 9.0
     };
     let label_width = text_width(ui, label, font.clone());
-    let size = Vec2::new(icon_width + label_width + 30.0, 40.0);
+    // margin-left 8 + divider + padding-left 8 + icon.
+    let trailing_width = trailing.map_or(0.0, |glyph| 17.0 + text_width(ui, glyph, Theme::fixed_icon(14.0)));
+    let size = Vec2::new(icon_width + label_width + trailing_width + 30.0, 40.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let trailing_rect = Rect::from_min_max(Pos2::new(rect.right() - 15.0 - trailing_width, rect.top()), rect.right_bottom());
+    let trailing_clicked = trailing.is_some()
+        && response.clicked()
+        && response.interact_pointer_pos().is_some_and(|pos| trailing_rect.contains(pos));
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered();
         let painter = ui.painter();
@@ -633,8 +652,26 @@ pub fn pill_button(ui: &mut Ui, theme: &Theme, glyph: &str, label: &str, active:
             font,
             color,
         );
+        if let Some(glyph) = trailing {
+            let divider_x = x + label_width + 8.5;
+            painter.line_segment(
+                [Pos2::new(divider_x, rect.center().y - 9.0), Pos2::new(divider_x, rect.center().y + 9.0)],
+                Stroke::new(1.0, color.gamma_multiply(0.45)),
+            );
+            let hovered_icon = response.hover_pos().is_some_and(|pos| trailing_rect.contains(pos));
+            painter.text(
+                Pos2::new(divider_x + 8.5, rect.center().y),
+                Align2::LEFT_CENTER,
+                glyph,
+                Theme::fixed_icon(14.0),
+                if hovered_icon { color } else { color.gamma_multiply(0.82) },
+            );
+        }
     }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    let hovered_icon = response.hover_pos().is_some_and(|pos| trailing.is_some() && trailing_rect.contains(pos));
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let response = if hovered_icon { response.on_hover_text("Open in Browser") } else { response };
+    (response, trailing_clicked)
 }
 
 /// Square icon-only header button.

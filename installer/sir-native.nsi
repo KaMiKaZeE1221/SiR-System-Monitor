@@ -1,6 +1,6 @@
 ; SiR System Monitor Native installer (NSIS 3, Unicode).
 ; Built by scripts/build-rust-native-installer.ps1, which passes:
-;   /DVERSION=2.0.0-beta.1 /DVIVERSION=2.0.0.0 /DSRCDIR=<release dir> /DROOTDIR=<repo root> /DOUTFILE=<setup.exe>
+;   /DVERSION=2.0.0 /DVIVERSION=2.0.0.0 /DSRCDIR=<release dir> /DROOTDIR=<repo root> /DOUTFILE=<setup.exe>
 
 Unicode true
 ManifestDPIAware true
@@ -10,6 +10,11 @@ SetCompressor /SOLID lzma
 !include "x64.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
+!include "WordFunc.nsh"
+
+; Version of sensor-host\PawnIO_setup.exe bundled in this installer.
+!define PAWNIO_VERSION "2.2.0.0"
+!define PAWNIO_UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO"
 
 !define APPNAME "SiR System Monitor Native"
 !define SHORTCUTNAME "SiR System Monitor"
@@ -132,8 +137,35 @@ Section "Desktop shortcut" SecDesktop
 SectionEnd
 
 Section "Install or update the PawnIO hardware driver" SecPawnIO
-  DetailPrint "Installing PawnIO hardware access driver..."
-  ExecWait '"$INSTDIR\sensor-host\PawnIO_setup.exe" -install' $0
+  SetRegView 64
+  ReadRegStr $1 HKLM "${PAWNIO_UNINSTKEY}" "DisplayVersion"
+  ReadRegStr $2 HKLM "${PAWNIO_UNINSTKEY}" "QuietUninstallString"
+  ${If} $2 == ""
+    ReadRegStr $2 HKLM "${PAWNIO_UNINSTKEY}" "UninstallString"
+    ${If} $2 != ""
+      StrCpy $2 "$2 -silent"
+    ${EndIf}
+  ${EndIf}
+  ${If} $1 != ""
+    ; 0 = same version, 1 = installed is newer, 2 = bundled is newer.
+    ${VersionCompare} $1 "${PAWNIO_VERSION}" $3
+    ${If} $3 != 2
+      DetailPrint "PawnIO $1 is already installed and up to date."
+      Goto pawnio_done
+    ${EndIf}
+    ; PawnIO's setup refuses to install over an existing copy, so remove the older one first.
+    ; Stop the sensor collector so it releases the driver.
+    nsExec::Exec 'taskkill.exe /F /IM "SiR.SensorHost.exe"'
+    Sleep 1000
+    ${If} $2 != ""
+      DetailPrint "Removing PawnIO $1 before installing ${PAWNIO_VERSION}..."
+      ExecWait '$2' $0
+      DetailPrint "PawnIO uninstaller returned $0."
+      Sleep 1500
+    ${EndIf}
+  ${EndIf}
+  DetailPrint "Installing PawnIO ${PAWNIO_VERSION} hardware access driver..."
+  ExecWait '"$INSTDIR\sensor-host\PawnIO_setup.exe" -install -silent' $0
   ; PawnIO.Setup 2.2+ returns DOS error codes: 0 success, 3010/1641 success with restart required.
   ${If} $0 == 3010
   ${OrIf} $0 == 1641
@@ -141,13 +173,14 @@ Section "Install or update the PawnIO hardware driver" SecPawnIO
   ${ElseIf} $0 != 0
     DetailPrint "PawnIO installer returned $0. You can retry later from Settings > Monitoring > Sensor Sources."
   ${EndIf}
+  pawnio_done:
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The native Rust monitor and its bundled sensor collector."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecStartMenu} "Add a Start menu shortcut."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "Add a desktop shortcut."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecPawnIO} "Install PawnIO 2.2.0, the signed kernel driver used for CPU package power, motherboard and fan sensors. It can also be installed later from the app."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecPawnIO} "Install or update PawnIO 2.2.0 (an older copy is removed first), the signed kernel driver used for CPU package power, motherboard and fan sensors. It can also be installed later from the app."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"

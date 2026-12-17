@@ -1,8 +1,8 @@
 # Changelog
 
-## 2.0.0-beta.1 - 2026-12-17 (pre-release, native Rust build)
+## 2.0.0 - 2026-12-17 (native Rust build)
 
-The first public beta of the native Rust rebuild. It is a separate app that sits beside the stable 1.4.x Electron build, uses far less memory, and runs no WebView2/Edge processes. It is published as a GitHub pre-release, so existing 1.4.x installs are not offered it automatically.
+The native Rust rebuild is now the main release. It installs as its own app (**SiR System Monitor Native**) beside the 1.4.x Electron build, uses far less memory, and runs no WebView2/Edge processes. Existing 1.4.x installs are offered it through their normal update check; use **Settings → Import** with a 1.4.x backup to bring your setup across. 2.0.0-beta.1 remains available as a pre-release.
 
 ### Added
 - Native Windows app built with Rust (`eframe`/`egui`), matching the Electron dashboard's look, themes, styles, layout presets, Summary mode, graphs, alerts, overlay, Fan Control, profiles, Web Monitor, Discord Rich Presence, tray, hotkeys, and settings workspaces. See [`rust-native/PARITY.md`](./rust-native/PARITY.md) for the item-by-item comparison.
@@ -10,6 +10,8 @@ The first public beta of the native Rust rebuild. It is a separate app that sits
 - **Import** and **Export** use the standard Windows file dialogs, and Import accepts backups exported from the Electron 1.4.x app directly (sensors, names, layouts, alerts, overlay, fan-control channels and Web Monitor settings carry over).
 - Browser View (Web Monitor page) now has its own layout under **Settings → Layout**, with its own preset, Custom card sizes and card order. In Custom, cards can be resized from the web page by dragging the green corner, and the sizes are saved in the app.
 - In-app updater that reads `latest.yml` from the newest GitHub release (the same file the Electron build uses), downloads the installer, verifies its SHA-512, and closes SiR cleanly (fans back to BIOS control) before running it. The native installer build now writes `latest.yml` beside the setup file.
+- Every card you have active now appears immediately at launch. The sensor list from the last run is cached, and its rows show -- until the collector has found them again.
+- The **Web: On** header button shows the address it is serving (Web: host:port) with an open-in-browser shortcut, like the Electron build.
 - Detailed readable logging to match the Electron build: collector state, per-group sensor counts, enhanced-sensor phases, slow reads, PresentMon state, setting changes, and app notices.
 
 ### Changed
@@ -20,6 +22,8 @@ The first public beta of the native Rust rebuild. It is a separate app that sits
 ### Fixed
 - Removed the border, rounded corners, drop shadow and 1 px top line Windows 11 drew around the transparent overlay.
 - Fixed two crashes when the settings panel or setup guide opened in a very small window.
+- Fixed **Minimize to tray** not working: the window now hides to the tray when minimized and comes back from the tray icon.
+- Fixed the bundled PawnIO 2.2.0 failing to install when an older PawnIO was already present. The installer (and the in-app driver install) now removes the older version silently first, and skips the step when PawnIO is already up to date.
 
 ## 1.4.1 - 2026-11-22
 

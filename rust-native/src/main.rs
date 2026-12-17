@@ -204,6 +204,34 @@ fn normalize_units(number: f64, units: &str, temperature_unit: &str) -> (f64, St
     }
 }
 
+fn sensor_catalog_path() -> PathBuf {
+    platform::config_dir().join("sensor-catalog.json")
+}
+
+fn load_sensor_catalog() -> Vec<Sensor> {
+    std::fs::read_to_string(sensor_catalog_path())
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| value.get("sensors").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(Sensor::from_value)
+        .map(|sensor| Sensor { value: Value::Null, ..sensor })
+        .collect()
+}
+
+fn save_sensor_catalog(sensors: &[Sensor]) {
+    let list: Vec<Value> = sensors
+        .iter()
+        .map(|sensor| json!({ "id": sensor.id, "name": sensor.name, "units": sensor.units, "group": sensor.group, "defaultEnabled": sensor.default_enabled }))
+        .collect();
+    let path = sensor_catalog_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, json!({ "version": 1, "sensors": list }).to_string());
+}
+
 #[derive(Clone, Debug, Default)]
 struct Snapshot {
     sensors: Vec<Sensor>,
@@ -211,6 +239,8 @@ struct Snapshot {
     fan_controls: Vec<Value>,
     captured_at_ms: i64,
     enhanced_ready: bool,
+    /// The collector has finished discovering sensors (no enhanced family still initializing).
+    discovery_done: bool,
 }
 
 impl Snapshot {
@@ -239,7 +269,19 @@ impl Snapshot {
                 .and_then(|diagnostics| diagnostics.get("enhancedAvailable"))
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            discovery_done: value.get("diagnostics").is_some_and(|diagnostics| {
+                let flag = |key: &str| diagnostics.get(key).and_then(Value::as_bool).unwrap_or(false);
+                let initializing = flag("enhancedInitializing") || flag("enhancedCoreInitializing") || flag("enhancedPeripheralInitializing");
+                let found = diagnostics.get("enhancedSensorCount").and_then(Value::as_u64).unwrap_or(0) > 0;
+                !flag("enhancedRequested") || (!initializing && (found || !flag("enhancedAvailable")))
+            }),
         };
+        snapshot.regroup();
+        snapshot
+    }
+
+    fn from_catalog(sensors: Vec<Sensor>) -> Self {
+        let mut snapshot = Self { sensors, ..Self::default() };
         snapshot.regroup();
         snapshot
     }
@@ -376,6 +418,12 @@ struct NativeMonitorApp {
     collector: Collector,
     pinger: ping::Pinger,
     snapshot: Snapshot,
+    /// Sensors seen last time, shown as placeholder rows until the collector has found them again,
+    /// so every active card appears straight away at launch (Electron's sensor catalog cache).
+    sensor_catalog: Vec<Sensor>,
+    /// Once the collector's sensor list is complete, the live list replaces the cached one.
+    catalog_settled: bool,
+    started_at: Instant,
     history: HistoryStore,
     last_error: Option<String>,
     last_read: Duration,
@@ -534,7 +582,10 @@ impl NativeMonitorApp {
             behavior,
             collector,
             pinger,
-            snapshot: Snapshot::default(),
+            snapshot: Snapshot::from_catalog(load_sensor_catalog()),
+            sensor_catalog: load_sensor_catalog(),
+            catalog_settled: false,
+            started_at: Instant::now(),
             last_error: None,
             last_read: Duration::ZERO,
             discord,
@@ -748,6 +799,44 @@ impl NativeMonitorApp {
         sensors
     }
 
+    /// Adds cached sensors the collector hasn't reported yet as "--" rows, until the live
+    /// list is complete; then saves the live list for the next launch.
+    fn merge_sensor_catalog(&mut self) {
+        if !self.catalog_settled {
+            let complete = self.snapshot.discovery_done;
+            if complete || self.started_at.elapsed() > Duration::from_secs(90) {
+                self.catalog_settled = true;
+            }
+        }
+        if !self.catalog_settled {
+            let known: std::collections::HashSet<String> = self.snapshot.sensors.iter().map(|sensor| sensor.id.clone()).collect();
+            let missing: Vec<Sensor> = self
+                .sensor_catalog
+                .iter()
+                .filter(|sensor| !known.contains(&sensor.id))
+                .cloned()
+                .collect();
+            if !missing.is_empty() {
+                self.snapshot.sensors.extend(missing);
+                self.snapshot.regroup();
+            }
+            return;
+        }
+        let live: Vec<Sensor> = self
+            .snapshot
+            .sensors
+            .iter()
+            .filter(|sensor| sensor.group != "latency")
+            .map(|sensor| Sensor { value: Value::Null, ..sensor.clone() })
+            .collect();
+        let unchanged = live.len() == self.sensor_catalog.len()
+            && live.iter().zip(&self.sensor_catalog).all(|(a, b)| a.id == b.id && a.name == b.name && a.units == b.units && a.group == b.group);
+        if !unchanged && !live.is_empty() {
+            save_sensor_catalog(&live);
+            self.sensor_catalog = live;
+        }
+    }
+
     /// Groups shown on the dashboard, in order.
     fn visible_groups(&self) -> Vec<String> {
         self.settings
@@ -770,6 +859,7 @@ impl NativeMonitorApp {
                 CollectorMessage::Snapshot(value, elapsed) => {
                     diagnostics = value.get("diagnostics").cloned();
                     self.snapshot = Snapshot::from_value(value);
+                    self.merge_sensor_catalog();
                     self.last_read = elapsed;
                     self.last_error = None;
                     received = true;
@@ -923,6 +1013,27 @@ impl NativeMonitorApp {
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         ctx.request_repaint();
+    }
+
+    /// Close and minimize go to the tray when those options are on. This runs from
+    /// `logic`, because eframe skips the UI pass while the window is minimized.
+    fn handle_window_state(&mut self, ctx: &egui::Context) {
+        let (close_requested, minimized) = ctx.input(|input| {
+            (input.viewport().close_requested(), input.viewport().minimized.unwrap_or(false))
+        });
+        if close_requested && !self.exiting {
+            if self.behavior_flag("closeToTray") && self._tray.is_some() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.hide_window(ctx);
+            } else {
+                self.shutdown();
+            }
+        }
+        if minimized && !self.window_hidden && self.behavior_flag("minimizeToTray") && self._tray.is_some() {
+            self.hide_window(ctx);
+            // Restore the minimized state so the window comes back normally from the tray.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        }
     }
 
     fn hide_window(&mut self, ctx: &egui::Context) {
@@ -1328,6 +1439,7 @@ impl eframe::App for NativeMonitorApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.receive_updates();
         self.handle_events(ctx);
+        self.handle_window_state(ctx);
         if let Some(since) = self.dirty_since {
             if since.elapsed() >= Duration::from_millis(800) {
                 self.save_settings_now();
@@ -1347,27 +1459,6 @@ impl eframe::App for NativeMonitorApp {
         let ctx = ui.ctx().clone();
         self.apply_appearance(&ctx);
 
-        let (close_requested, minimized) = ctx.input(|input| {
-            (
-                input.viewport().close_requested(),
-                input.viewport().minimized.unwrap_or(false),
-            )
-        });
-        if close_requested && !self.exiting {
-            if self.behavior_flag("closeToTray") && self._tray.is_some() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.hide_window(&ctx);
-            } else {
-                self.shutdown();
-            }
-        }
-        if minimized
-            && !self.window_hidden
-            && self.behavior_flag("minimizeToTray")
-            && self._tray.is_some()
-        {
-            self.hide_window(&ctx);
-        }
 
         if self.settings.settings_open {
             egui::Panel::left("sir-settings")

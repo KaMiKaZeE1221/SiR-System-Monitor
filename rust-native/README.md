@@ -4,7 +4,7 @@ This is the no-WebView desktop renderer being built alongside the Tauri compatib
 
 The compatibility preview proved that moving the host process to Rust does not materially reduce total memory while the desktop UI still runs in WebView2. This renderer uses `eframe`/`egui` directly and therefore starts no Edge/WebView2 browser, renderer, GPU, or utility processes.
 
-Status (2.0.0-beta.1, published as a GitHub pre-release): the dashboard, themes and styles, layout presets and Summary mode, graphs, alerts, overlay, Fan Control, profiles, Import/Export (including Electron 1.4.x backups), Web Monitor with its own Browser View layout, Discord Rich Presence, tray, hotkeys, logging and the in-app updater are all native. [`PARITY.md`](./PARITY.md) lists every item compared with the Electron app and what is not ported yet.
+Status (2.0.0, the main GitHub release): the dashboard, themes and styles, layout presets and Summary mode, graphs, alerts, overlay, Fan Control, profiles, Import/Export (including Electron 1.4.x backups), Web Monitor with its own Browser View layout, Discord Rich Presence, tray, hotkeys, logging and the in-app updater are all native. [`PARITY.md`](./PARITY.md) lists every item compared with the Electron app and what is not ported yet.
 
 Build from the repository root:
 

@@ -999,6 +999,12 @@ pub fn install_hardware_access_driver(resource_dir: Option<&Path>) -> Result<(),
         .into_iter()
         .find(|candidate| candidate.is_file())
         .ok_or_else(|| "The bundled PawnIO installer is missing.".to_string())?;
+    // PawnIO's setup refuses to install over an existing copy, so an older one is removed first.
+    if let Some(installed) = ["64", "32"].iter().find_map(|view| query_pawn_io_version(view))
+        && compare_versions(&installed, BUNDLED_PAWNIO_VERSION).is_lt()
+    {
+        uninstall_pawn_io()?;
+    }
     let mut command = Command::new(installer);
     command
         .arg("-install")
@@ -1041,12 +1047,50 @@ pub fn hardware_access_status() -> Value {
 }
 
 fn query_pawn_io_version(registry_view: &str) -> Option<String> {
+    query_pawn_io_value(registry_view, "DisplayVersion")
+        .and_then(|value| value.split_whitespace().next().map(str::to_owned))
+}
+
+/// Runs the installed PawnIO's own uninstaller silently and waits for it.
+fn uninstall_pawn_io() -> Result<(), String> {
+    let command_line = ["64", "32"]
+        .iter()
+        .find_map(|view| query_pawn_io_value(view, "UninstallString"))
+        .ok_or_else(|| "The installed PawnIO has no uninstaller registered.".to_string())?;
+    let command_line = command_line.trim();
+    let program = if let Some(rest) = command_line.strip_prefix('"') {
+        rest.split('"').next().unwrap_or_default().to_owned()
+    } else {
+        command_line.split(" -").next().unwrap_or_default().trim().to_owned()
+    };
+    if program.is_empty() {
+        return Err("The installed PawnIO uninstaller path could not be read.".into());
+    }
+    let mut command = Command::new(&program);
+    command
+        .args(["-uninstall", "-silent"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    let status = command
+        .status()
+        .map_err(|error| format!("Couldn't remove the older PawnIO: {error}"))?;
+    match status.code() {
+        Some(0) | Some(3010) | Some(1641) => Ok(()),
+        _ => Err(format!("Removing the older PawnIO failed with status {status}.")),
+    }
+}
+
+/// Reads a string value from PawnIO's uninstall registry key (everything after the type, spaces kept).
+fn query_pawn_io_value(registry_view: &str, name: &str) -> Option<String> {
     let mut command = Command::new("reg.exe");
     command.args([
         "query",
         r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO",
         "/v",
-        "DisplayVersion",
+        name,
         &format!("/reg:{registry_view}"),
     ]);
     command
@@ -1062,7 +1106,8 @@ fn query_pawn_io_version(registry_view: &str) -> Option<String> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     stdout.lines().find_map(|line| {
         let marker = line.find("REG_")?;
-        let value = line[marker..].split_whitespace().nth(1)?.trim();
+        let after_type = &line[marker..];
+        let value = after_type[after_type.find(char::is_whitespace)?..].trim();
         (!value.is_empty()).then(|| value.to_string())
     })
 }

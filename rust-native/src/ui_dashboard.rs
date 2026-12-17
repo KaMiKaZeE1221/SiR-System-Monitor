@@ -109,15 +109,23 @@ impl NativeMonitorApp {
                 {
                     clicked = Some("discord");
                 }
-                if theme::pill_button(
+                // Electron shows "Web: host:port" with an open-in-browser icon while running.
+                let web_label = if web_on {
+                    format!("Web: {}:{}", self.settings.web_monitor.host, self.settings.web_monitor.port)
+                } else {
+                    "Web: Off".to_owned()
+                };
+                let (web, open_web) = theme::pill_button_with_action(
                     ui,
                     &theme,
                     icon::GLOBE,
-                    if web_on { "Web: On" } else { "Web: Off" },
+                    &web_label,
                     web_on,
-                )
-                .clicked()
-                {
+                    web_on.then_some(icon::BOX_ARROW_UP_RIGHT),
+                );
+                if open_web {
+                    clicked = Some("web-open");
+                } else if web.clicked() {
                     clicked = Some("web");
                 }
                 if summary
@@ -198,6 +206,9 @@ impl NativeMonitorApp {
                 "enableDiscordRichPresence",
                 serde_json::Value::Bool(!discord_on),
             ),
+            Some("web-open") => {
+                let _ = crate::bridge::open_external(&self.web_url());
+            }
             Some("web") => {
                 if web_on {
                     self.stop_web_monitor();
