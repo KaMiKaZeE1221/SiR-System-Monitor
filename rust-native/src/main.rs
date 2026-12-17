@@ -350,6 +350,22 @@ impl Snapshot {
         self.regroup();
     }
 
+    /// Replaces the APP card readings (SiR's own resource use and collector timing).
+    fn set_app(&mut self, rows: Vec<(&str, &str, f64, &str, bool)>) {
+        self.sensors.retain(|sensor| sensor.group != "app");
+        for (id, name, value, units, default_enabled) in rows {
+            self.sensors.push(Sensor {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                value: Value::from((value * 100.0).round() / 100.0),
+                units: units.to_owned(),
+                group: "app".to_owned(),
+                default_enabled,
+            });
+        }
+        self.regroup();
+    }
+
     fn sensor(&self, id: &str) -> Option<&Sensor> {
         self.sensors.iter().find(|sensor| sensor.id == id)
     }
@@ -424,6 +440,10 @@ struct NativeMonitorApp {
     /// Once the collector's sensor list is complete, the live list replaces the cached one.
     catalog_settled: bool,
     started_at: Instant,
+    app_usage: platform::app_usage::Sampler,
+    /// When to release idle start-up memory: a minute after launch and shortly after
+    /// each move to the tray.
+    trim_at: Option<Instant>,
     history: HistoryStore,
     last_error: Option<String>,
     last_read: Duration,
@@ -588,6 +608,8 @@ impl NativeMonitorApp {
             sensor_catalog: load_sensor_catalog(),
             catalog_settled: false,
             started_at: Instant::now(),
+            app_usage: platform::app_usage::Sampler::new(),
+            trim_at: Some(Instant::now() + Duration::from_secs(60)),
             last_error: None,
             last_read: Duration::ZERO,
             discord,
@@ -908,6 +930,7 @@ impl NativeMonitorApp {
             self.snapshot.add_ping(&ping);
         }
         if received {
+            self.add_app_sensors();
             for sensor in &self.snapshot.sensors {
                 if let Some(number) = sensor.numeric() {
                     self.history.record(&sensor.id, number);
@@ -951,6 +974,48 @@ impl NativeMonitorApp {
     }
 
     /// Raises an in-app notice when an alert rule fires, honouring its cooldown.
+    /// APP card: SiR's own footprint (this process and the helpers it started)
+    /// plus collector timing, using the same sensor ids as the Electron build.
+    fn add_app_sensors(&mut self) {
+        let usage = self.app_usage.sample();
+        let mb = |bytes: u64| bytes as f64 / (1024.0 * 1024.0);
+        let hardware = || {
+            self.snapshot
+                .sensors
+                .iter()
+                .filter(|sensor| sensor.group != "latency" && sensor.group != "app")
+        };
+        let detected = hardware().count() as f64;
+        let enabled = hardware().filter(|sensor| self.sensor_visible(sensor)).count() as f64;
+        let alerts = self
+            .settings
+            .layout
+            .alerts
+            .iter()
+            .filter(|(id, rule)| {
+                self.snapshot
+                    .sensor(id)
+                    .and_then(Sensor::numeric)
+                    .is_some_and(|value| rule.triggered(value))
+            })
+            .count() as f64;
+        let rows = vec![
+            ("app_cpu_usage", "SiR CPU Usage", usage.cpu_percent, "%", true),
+            ("app_memory_usage", "SiR Memory Usage", mb(usage.memory_bytes), "MB", true),
+            ("app_private_commit_memory", "SiR Private Commit", mb(usage.private_bytes), "MB", false),
+            ("app_working_set_memory", "SiR Working Set Memory", mb(usage.working_set_bytes), "MB", false),
+            ("app_peak_memory", "SiR Peak Memory", mb(usage.peak_working_set_bytes), "MB", false),
+            ("app_process_count", "SiR Process Count", usage.process_count as f64, "processes", true),
+            ("app_uptime", "SiR App Uptime", self.started_at.elapsed().as_secs() as f64, "s", true),
+            ("app_refresh_interval", "Sensor Refresh Interval", self.settings.refresh_interval_ms as f64, "ms", true),
+            ("app_sensor_read_duration", "Last Sensor Read Duration", self.last_read.as_secs_f64() * 1000.0, "ms", true),
+            ("app_detected_sensor_count", "Detected Hardware Sensors", detected, "sensors", true),
+            ("app_enabled_sensor_count", "Enabled Hardware Sensors", enabled, "sensors", false),
+            ("app_active_alert_count", "Active Sensor Alerts", alerts, "alerts", false),
+        ];
+        self.snapshot.set_app(rows);
+    }
+
     fn check_alerts(&mut self) {
         let mut messages = Vec::new();
         for (id, rule) in &self.settings.layout.alerts {
@@ -1060,6 +1125,8 @@ impl NativeMonitorApp {
     fn hide_window(&mut self, ctx: &egui::Context) {
         self.window_hidden = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        self.trim_at = Some(Instant::now() + Duration::from_secs(3));
+        ctx.request_repaint_after(Duration::from_secs(3));
     }
 
     /// Orderly shutdown used by the tray, installer and normal close.
@@ -1461,6 +1528,15 @@ impl eframe::App for NativeMonitorApp {
         self.receive_updates();
         self.handle_events(ctx);
         self.handle_window_state(ctx);
+        if let Some(at) = self.trim_at {
+            let now = Instant::now();
+            if now >= at {
+                self.trim_at = None;
+                thread::spawn(platform::app_usage::trim_tree);
+            } else {
+                ctx.request_repaint_after(at - now);
+            }
+        }
         if let Some(since) = self.dirty_since {
             if since.elapsed() >= Duration::from_millis(800) {
                 self.save_settings_now();

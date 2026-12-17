@@ -254,12 +254,27 @@ impl NativeMonitorApp {
             &layout.layout_preset
         };
         let (min_width, stacked) = preset_card_width(preset, layout.card_width);
+        // Custom layout: every card keeps its own width and height (or one shared
+        // size while locked) and the cards wrap like text. The other presets
+        // stretch equal cards across the window.
+        let free_size = preset.as_str() == "custom";
         let gap = layout.card_gap;
         let card_height = layout.card_height;
+        let locked = layout.lock_card_sizes;
+        let sizes = if summary { layout.summary_group_sizes.clone() } else { layout.group_sizes.clone() };
+        let shared_size = Vec2::new(layout.card_width, layout.card_height);
+        let size_of = move |group: &str| -> Vec2 {
+            match sizes.get(group) {
+                Some([width, height]) if !locked => Vec2::new(*width, *height),
+                _ => shared_size,
+            }
+        };
 
         let mut actions = Vec::new();
         let mut drop_target: Option<usize> = None;
         let mut height_delta = 0.0;
+        // (group, size it was drawn at, drag delta) for a corner being dragged.
+        let mut resized: Option<(String, Vec2, Vec2)> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(14.0);
             if groups.is_empty() {
@@ -274,21 +289,40 @@ impl NativeMonitorApp {
                 return;
             }
             let available = (ui.available_width() - 8.0).max(1.0);
-            let columns = if stacked { 1 } else { (((available + gap) / (min_width + gap)).floor() as usize).max(1) };
-            let card_width = (available - gap * (columns - 1) as f32) / columns as f32;
-            let rows = groups.len().div_ceil(columns);
-            let total_height = rows as f32 * (card_height + gap);
+            // Card rectangles relative to the top-left of the grid.
+            let mut placed: Vec<Rect> = Vec::with_capacity(groups.len());
+            if free_size {
+                let (mut x, mut y, mut row_height) = (0.0_f32, 0.0_f32, 0.0_f32);
+                for group in &groups {
+                    let size = size_of(group);
+                    let size = Vec2::new(size.x.min(available), size.y);
+                    if x > 0.0 && x + size.x > available + 0.5 {
+                        x = 0.0;
+                        y += row_height + gap;
+                        row_height = 0.0;
+                    }
+                    placed.push(Rect::from_min_size(Pos2::new(x, y), size));
+                    x += size.x + gap;
+                    row_height = row_height.max(size.y);
+                }
+            } else {
+                let columns = if stacked { 1 } else { (((available + gap) / (min_width + gap)).floor() as usize).max(1) };
+                let card_width = (available - gap * (columns - 1) as f32) / columns as f32;
+                for index in 0..groups.len() {
+                    let (row, column) = (index / columns, index % columns);
+                    placed.push(Rect::from_min_size(
+                        Pos2::new(column as f32 * (card_width + gap), row as f32 * (card_height + gap)),
+                        Vec2::new(card_width, card_height),
+                    ));
+                }
+            }
+            let total_height = placed.iter().map(|rect| rect.bottom()).fold(0.0, f32::max) + gap;
             let (grid_rect, _) = ui.allocate_exact_size(Vec2::new(available, total_height), Sense::hover());
             let pointer = ui.input(|input| input.pointer.interact_pos());
             let released = ui.input(|input| input.pointer.any_released());
 
             for (index, group) in groups.iter().enumerate() {
-                let row = index / columns;
-                let column = index % columns;
-                let card_rect = Rect::from_min_size(
-                    Pos2::new(grid_rect.left() + column as f32 * (card_width + gap), grid_rect.top() + row as f32 * (card_height + gap)),
-                    Vec2::new(card_width, card_height),
-                );
+                let card_rect = placed[index].translate(grid_rect.min.to_vec2());
                 if !ui.is_rect_visible(card_rect) {
                     continue;
                 }
@@ -302,7 +336,11 @@ impl NativeMonitorApp {
                     self.dragging_group = Some(group.clone());
                 }
                 if grip_drag.dragged() {
-                    height_delta += grip_drag.drag_delta().y;
+                    if free_size {
+                        resized = Some((group.clone(), card_rect.size(), grip_drag.drag_delta()));
+                    } else {
+                        height_delta += grip_drag.drag_delta().y;
+                    }
                 }
             }
             if released && let Some(group) = self.dragging_group.take()
@@ -320,6 +358,22 @@ impl NativeMonitorApp {
         if height_delta != 0.0 {
             self.settings.layout.card_height =
                 (self.settings.layout.card_height + height_delta).clamp(220.0, 900.0);
+            self.mark_dirty();
+        }
+        if let Some((group, drawn, delta)) = resized
+            && delta != Vec2::ZERO
+        {
+            let max_width = (ui.available_width() - 8.0).max(180.0);
+            let width = (drawn.x + delta.x).clamp(180.0, max_width.max(180.0));
+            let height = (drawn.y + delta.y).clamp(160.0, 1600.0);
+            let layout = &mut self.settings.layout;
+            if layout.lock_card_sizes {
+                layout.card_width = width;
+                layout.card_height = height;
+            } else {
+                let sizes = if summary { &mut layout.summary_group_sizes } else { &mut layout.group_sizes };
+                sizes.insert(group, [width, height]);
+            }
             self.mark_dirty();
         }
         self.apply_actions(actions);
@@ -460,16 +514,17 @@ impl NativeMonitorApp {
                 });
         });
 
-        // Resize grip (adjusts the shared card height).
+        // Resize grip: drag the corner to change this card's width and height
+        // (or every card's, when card sizes are locked together).
         let grip_rect =
-            Rect::from_min_size(rect.right_bottom() - Vec2::splat(16.0), Vec2::splat(14.0));
+            Rect::from_min_size(rect.right_bottom() - Vec2::splat(18.0), Vec2::splat(18.0));
         let grip = ui
             .interact(
                 grip_rect,
                 ui.scope_id().with(("card-grip", group)),
                 Sense::drag(),
             )
-            .on_hover_cursor(egui::CursorIcon::ResizeVertical);
+            .on_hover_cursor(egui::CursorIcon::ResizeNwSe);
         let corner = rect.right_bottom() - Vec2::new(8.0, 8.0);
         let grip_stroke = Stroke::new(1.5, theme.accent_light);
         painter.line_segment([corner, corner - Vec2::new(0.0, 8.0)], grip_stroke);

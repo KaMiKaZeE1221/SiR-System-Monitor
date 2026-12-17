@@ -2,7 +2,7 @@
   <h1>SiR System Monitor</h1>
   <p><strong>Real-time hardware monitoring for Windows, your desktop, your overlay, and your browser.</strong></p>
   <p>
-    <a href="https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest"><img alt="Version 2.0.1" src="https://img.shields.io/badge/version-2.0.1-f97316?style=for-the-badge"></a>
+    <a href="https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest"><img alt="Version 2.0.2" src="https://img.shields.io/badge/version-2.0.2-f97316?style=for-the-badge"></a>
     <a href="#requirements"><img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&amp;logo=windows"></a>
     <a href="./LICENSE.txt"><img alt="GNU GPL v3" src="https://img.shields.io/badge/license-GPL--3.0-3DA639?style=for-the-badge"></a>
   </p>
@@ -27,7 +27,7 @@ SiR System Monitor is an open-source Windows desktop app that combines live syst
 
 Version 2.0.0 is the native Rust build, available from the [latest release](https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest). It looks and works like the Electron app but runs without WebView2/Edge, so it uses a fraction of the memory.
 
-- Download `SiR-System-Monitor-Native-Setup-2.0.1.exe`. It installs as **SiR System Monitor Native** beside the Electron app rather than replacing it; uninstall the 1.4.x app yourself once you have moved over.
+- Download `SiR-System-Monitor-Native-Setup-2.0.2.exe`. It installs as **SiR System Monitor Native** beside the Electron app rather than replacing it; uninstall the 1.4.x app yourself once you have moved over.
 - The installer installs or updates the bundled PawnIO 2.2.0 driver, removing an older PawnIO first.
 - Bring your setup across with **Settings → Import**: backups exported from 1.4.x are converted automatically.
 - Updates come from the same `latest.yml` release feed; the app verifies the installer's SHA-512 before running it.
@@ -102,7 +102,7 @@ SiR uses an isolated, persistent collector so standard sensor refreshes do not r
 |---|:---:|---|
 | **Built-in Sensors** | No | CPU utilization and overall clock, vendor-neutral base FPS/generated FPS/frame time, memory capacity and activity, storage, network, latency, system data, and supported direct digital PSU telemetry. |
 | **Enhanced Hardware Sensors** | No | Supported CPU/GPU temperatures and clocks, power, voltage, fans, motherboard controllers, storage SMART data, and additional hardware telemetry. Administrator access may be required. |
-| **App telemetry** | No | SiR private working-set memory (comparable to Task Manager), optional private commit and full working set, CPU, uptime, windows/processes, refresh performance, sensor/alert counts, and Web Monitor connections. Uses the existing refresh cycle and does not start another collector. |
+| **App telemetry** | No | SiR private working-set memory (comparable to Task Manager), optional private commit and full working set, CPU, uptime, process count, refresh performance, and sensor/alert counts, summed across SiR and the helper processes it starts. Uses the existing refresh cycle and does not start another collector. |
 | **RTSS / MSI** | Yes, optional | Additional FPS, frame-time, and compatible shared-memory telemetry. |
 | **AIDA64** | Yes, optional | Extra sensors exposed through AIDA64 shared memory. |
 | **HWiNFO / LHM Shared Memory** | Yes, optional | Compatibility access to sensors published by HWiNFO or a running LHM shared-memory provider. |
@@ -167,6 +167,8 @@ Each sensor can be:
 - Found quickly with Sensor Selection search
 - Used by an alert rule when the sensor is enabled
 
+Right-click a sensor on the dashboard to **Rename** it, **Hide** it, **Show graph** / **Hide graph**, or **Set alert**. Since 2.0.0, a plain click on a sensor row no longer opens its graph; use the right-click menu instead.
+
 ### Layouts
 
 Normal mode and Summary Mode each have an independent layout. The desktop dashboard and Web Monitor use the matching choice for the mode currently being viewed.
@@ -178,6 +180,8 @@ Normal mode and Summary Mode each have an independent layout. The desktop dashbo
 | **Wide** | Gives long sensor names and values more horizontal space. |
 | **Stacked** | Uses a more vertical card arrangement. |
 | **Custom** | Unlocks independent width and height resizing for each card. |
+
+In **Custom**, drag a card's bottom-right corner to change its width and height; cards wrap onto the next row when they no longer fit. Turn on **Lock card sizes together** (Appearance → Layout) to resize every card at once from any corner, and use **Reset card sizes** to go back to the shared size. The other presets size cards automatically; dragging a corner there changes the shared card height.
 
 Normal and Summary geometry and card order are stored separately, so resizing or moving a Summary card never changes the normal dashboard. Both arrangements and the mode preference are included in profiles and exported settings.
 
@@ -267,15 +271,24 @@ Automatic startup checks can be disabled. If a release does not include the meta
 
 ## Performance controls
 
-Open **Settings → App Behavior → Performance** to inspect the current hardware-acceleration state and Chromium cache size. **Disable hardware acceleration** is a restart-required compatibility option for GPU-driver or rendering problems; acceleration should normally remain enabled for the best interface performance. The same preference is retained in profiles and settings exports.
+Open **Settings → App Behavior → Performance** to see whether hardware acceleration is on. **Disable hardware acceleration** switches the interface from OpenGL to software rendering after a restart; use it only for GPU-driver or rendering problems. The same preference is retained in profiles and settings exports.
 
-### Rust rewrite memory findings
+**Clear App Cache** removes the regenerable sensor-catalog cache. It does not remove profiles, layouts, sensor selections, custom names, alerts, or other saved settings.
 
-Whole-process-tree measurements showed that changing the desktop host from Electron to Tauri did not remove Chromium's memory cost; it moved that cost into WebView2 browser, renderer, GPU, and utility processes. On the development system, the optimized Tauri compatibility build used **579.8 MB working set / 375 MB private memory across 12 processes** with the normal collector set active.
+### Memory use
 
-The first live [native Rust renderer](./rust-native/README.md) displayed the same standard sensor snapshot without starting WebView2 and measured **202.5 MB working set / 223.5 MB private memory across 5 processes**. These figures are a single-system comparison rather than a universal guarantee, but they are why the native renderer is now the long-term replacement path. The Tauri build remains useful as a complete behavior and visual reference during migration.
+Measured on the development PC (Ryzen 7 5700X3D, RX 6800 XT) with every collector and about 380 sensors active. "Memory" is what Task Manager shows (private working set):
 
-**Clear App Cache** removes regenerable web-resource and compiled-code caches. It does not remove profiles, layouts, sensor selections, custom names, alerts, or other saved settings.
+| Process | 2.0.1 | 2.0.2, a few minutes after launch |
+| --- | --- | --- |
+| SiR System Monitor (interface) | 86 MB | 34 MB |
+| Sensor host (hardware collector) | 45 MB | 30 MB |
+| PresentMon (FPS capture) and watchdog | 10 MB | under 10 MB |
+| **Total** | **about 141 MB** | **about 65–75 MB** |
+
+Most of the interface's memory belongs to the graphics driver rather than SiR's own data (about 10 MB). From 2.0.2, about a minute after launch and whenever the window goes to the tray, SiR asks Windows to release start-up memory that it and its helpers no longer use, so Task Manager only counts what is actually in use. OpenGL is kept as the renderer because, on the same PC, an empty window used 68 MB with OpenGL against 165 MB with Vulkan and 224 MB with DirectX 12.
+
+The native build draws its interface directly with the GPU instead of embedding a browser engine. The Electron releases and the Tauri preview carried Chromium or WebView2 browser, renderer and GPU processes; on the same system the Tauri preview used 375 MB of private memory across 12 processes. The **APP** card can show SiR's own memory and CPU use live. These figures are from one system and will vary with hardware and the number of sensors.
 
 ## Troubleshooting
 

@@ -379,6 +379,62 @@ namespace SiR.SensorHost
         private readonly AmdAdlxFanController _amdAdlxFanControl = new AmdAdlxFanController();
         private readonly object _directPsuSync = new object();
         private readonly Dictionary<string, NetworkSample> _networkSamples = new Dictionary<string, NetworkSample>();
+        private readonly object _wanIpLock = new object();
+        private string _wanIp = "";
+        private DateTime _wanIpLastAttemptUtc = DateTime.MinValue;
+        private bool _wanIpRequestRunning;
+
+        // Looks up the public address on its own background thread (never the
+        // thread pool, which the host needs for sensor polling). Refreshes every
+        // ten minutes after a success and retries after a minute on failure,
+        // matching the Electron build.
+        private string GetWanIp()
+        {
+            lock (_wanIpLock)
+            {
+                TimeSpan retryAfter = _wanIp.Length > 0 ? TimeSpan.FromMinutes(10) : TimeSpan.FromMinutes(1);
+                if (!_wanIpRequestRunning && DateTime.UtcNow - _wanIpLastAttemptUtc >= retryAfter)
+                {
+                    _wanIpRequestRunning = true;
+                    _wanIpLastAttemptUtc = DateTime.UtcNow;
+                    Thread worker = new Thread(FetchWanIp);
+                    worker.IsBackground = true;
+                    worker.Name = "WanIpLookup";
+                    worker.Start();
+                }
+                return _wanIp;
+            }
+        }
+
+        private void FetchWanIp()
+        {
+            string value = null;
+            try
+            {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2
+                HttpWebRequest request = (HttpWebRequest)WebRequest.Create("https://api.ipify.org");
+                request.Timeout = 5000;
+                request.ReadWriteTimeout = 5000;
+                request.UserAgent = "SiR-System-Monitor";
+                using (WebResponse response = request.GetResponse())
+                using (StreamReader reader = new StreamReader(response.GetResponseStream()))
+                {
+                    string text = reader.ReadToEnd().Trim();
+                    IPAddress parsed;
+                    if (text.Length > 0 && text.Length <= 64 && IPAddress.TryParse(text, out parsed))
+                        value = text;
+                }
+            }
+            catch
+            {
+                // Offline or blocked; keep the last known value and retry later.
+            }
+            lock (_wanIpLock)
+            {
+                if (value != null) _wanIp = value;
+                _wanIpRequestRunning = false;
+            }
+        }
         private readonly HashSet<string> _validatedCpuPowerSensorIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _unavailableCpuPowerDomains = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _claimedFanControlIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -997,8 +1053,10 @@ namespace SiR.SensorHost
             DateTime now = DateTime.UtcNow;
             NetworkInterface[] adapters = NetworkInterface.GetAllNetworkInterfaces();
             string primaryLanIp = FindPrimaryLanIp(adapters);
+            string wanIp = GetWanIp();
+            sensors.Add(MakeSensor("builtin_os_network_wan_ip", "WAN IP", wanIp.Length > 0 ? wanIp : "Detecting...", "", "network", "OperatingSystem", "Address"));
             if (!String.IsNullOrWhiteSpace(primaryLanIp))
-                sensors.Add(MakeSensor("builtin_os_network_lan_ip", "Primary IP Address", primaryLanIp, "", "network", "OperatingSystem", "Address"));
+                sensors.Add(MakeSensor("builtin_os_network_lan_ip", "LAN IP", primaryLanIp, "", "network", "OperatingSystem", "Address"));
 
             foreach (NetworkInterface adapter in adapters)
             {

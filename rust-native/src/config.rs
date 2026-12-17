@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const DEFAULT_GROUP_ORDER: &[&str] = &[
-    "fps", "cpu", "gpu", "ram", "psu", "fans", "network", "latency", "drives", "other",
+    "fps", "cpu", "gpu", "ram", "psu", "fans", "network", "latency", "drives", "app", "other",
 ];
 
 pub const THEMES: &[(&str, &str, [u8; 3], [u8; 3])] = &[
@@ -491,6 +491,12 @@ pub struct Layout {
     pub card_width: f32,
     pub card_height: f32,
     pub card_gap: f32,
+    /// Custom layout card sizes (width, height) per group, set by dragging a card's corner.
+    pub group_sizes: BTreeMap<String, [f32; 2]>,
+    /// Summary Mode's own Custom card sizes.
+    pub summary_group_sizes: BTreeMap<String, [f32; 2]>,
+    /// Resize every card together instead of one at a time.
+    pub lock_card_sizes: bool,
     /// Browser View layout preset; empty means the same as Normal mode.
     pub web_layout_preset: String,
     pub web_card_width: f32,
@@ -559,6 +565,9 @@ impl Default for Layout {
             card_width: 420.0,
             card_height: 412.0,
             card_gap: 16.0,
+            group_sizes: BTreeMap::new(),
+            summary_group_sizes: BTreeMap::new(),
+            lock_card_sizes: false,
             web_layout_preset: String::new(),
             web_card_width: 420.0,
             web_card_height: 412.0,
@@ -613,12 +622,19 @@ impl Layout {
                 self.group_order.push((*group).to_owned());
             }
         }
-        self.card_width = self.card_width.clamp(180.0, 900.0);
-        self.card_height = self.card_height.clamp(220.0, 900.0);
+        self.card_width = self.card_width.clamp(180.0, 3000.0);
+        self.card_height = self.card_height.clamp(160.0, 1600.0);
         self.card_gap = self.card_gap.clamp(4.0, 40.0);
         self.web_card_width = self.web_card_width.clamp(180.0, 900.0);
         self.web_card_height = self.web_card_height.clamp(220.0, 900.0);
         self.web_card_gap = self.web_card_gap.clamp(4.0, 40.0);
+        for sizes in [&mut self.group_sizes, &mut self.summary_group_sizes] {
+            sizes.retain(|group, _| DEFAULT_GROUP_ORDER.contains(&group.as_str()));
+            for [width, height] in sizes.values_mut() {
+                *width = width.clamp(180.0, 3000.0);
+                *height = height.clamp(160.0, 1600.0);
+            }
+        }
         self.web_group_sizes
             .retain(|group, _| DEFAULT_GROUP_ORDER.contains(&group.as_str()));
         for [width, height] in self.web_group_sizes.values_mut() {

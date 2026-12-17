@@ -829,6 +829,35 @@ impl NativeMonitorApp {
             "Normal and Summary modes keep separate presets and Custom card sizes.",
         );
         note_gap(ui);
+        let custom_active = self.settings.layout.layout_preset == "custom"
+            || self.settings.layout.summary_layout_preset == "custom";
+        if custom_active {
+            let mut locked = self.settings.layout.lock_card_sizes;
+            if kit::switch_row(ui, theme, "Lock card sizes together", &mut locked) {
+                self.settings.layout.lock_card_sizes = locked;
+                self.mark_dirty();
+            }
+            ui.add_space(4.0);
+            kit::note(
+                ui,
+                theme,
+                if locked {
+                    "Dragging the corner of any card resizes every card at once."
+                } else {
+                    "Drag the corner of a card to change its width and height. Turn on the lock to resize all cards at once."
+                },
+            );
+            let has_sizes = !self.settings.layout.group_sizes.is_empty()
+                || !self.settings.layout.summary_group_sizes.is_empty();
+            if has_sizes
+                && kit::button_auto(ui, theme, "Reset card sizes", ButtonKind::Normal).clicked()
+            {
+                self.settings.layout.group_sizes.clear();
+                self.settings.layout.summary_group_sizes.clear();
+                self.mark_dirty();
+            }
+            note_gap(ui);
+        }
         self.web_layout_controls(ui, theme);
     }
 

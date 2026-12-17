@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.2 - 2026-12-18
+
+- **WAN IP** is back in the Network sensors. It looks up your public address from `api.ipify.org` in the background, every ten minutes (every minute until the first success), like the Electron build did. The network sensors are now named **WAN IP** and **LAN IP** by default.
+- The **App** group has its own card again: SiR CPU and memory use (Task Manager's figure, summed across SiR and its sensor host, PresentMon and watchdog), private commit, working set, peak memory, process count, uptime, refresh interval, last sensor read time, detected and enabled sensor counts, and active alerts. Existing App sensor choices and custom names from Electron carry over.
+- Lower memory use: about a minute after launch, and each time the window goes to the tray, SiR asks Windows to release start-up memory that it and its helpers no longer use (mostly graphics-driver and .NET start-up data). In testing, Task Manager memory for SiR went from about 121 MB to about 65 MB, with no change in behaviour; anything still needed is reloaded straight away.
+- Cards in the **Custom** layout can be resized in width as well as height, each on its own: drag a card's bottom-right corner. Cards wrap onto the next row when they no longer fit. Normal and Summary modes keep separate card sizes.
+- New **Lock card sizes together** switch under **Appearance → Layout**: while it is on, dragging any card's corner resizes every card at once. **Reset card sizes** returns all cards to the shared size.
+- Note (since 2.0.0): clicking a sensor row no longer opens its graph. Right-click the sensor and choose **Show graph** (or **Hide graph**) instead; the same menu has Rename, Hide sensor and Set alert.
+- README: memory figures re-measured (about 141 MB in 2.0.1, about 65–75 MB in 2.0.2 in Task Manager terms) and the Performance section no longer refers to Chromium.
+
 ## 2.0.1 - 2026-12-17
 
 - Fixed **Minimize to tray** leaving the app on the taskbar when **Start minimized** is also on. The window was being shown after its first frame while the app still believed it was in the tray; it now stays hidden until opened from the tray. Minimizing is also caught directly from the title bar, taskbar or Win+Down, so it goes to the tray every time.
