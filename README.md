@@ -2,7 +2,7 @@
   <h1>SiR System Monitor</h1>
   <p><strong>Real-time hardware monitoring for Windows, your desktop, your overlay, and your browser.</strong></p>
   <p>
-    <a href="https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest"><img alt="Version 2.0.0" src="https://img.shields.io/badge/version-2.0.0-f97316?style=for-the-badge"></a>
+    <a href="https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest"><img alt="Version 2.0.1" src="https://img.shields.io/badge/version-2.0.1-f97316?style=for-the-badge"></a>
     <a href="#requirements"><img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&amp;logo=windows"></a>
     <a href="./LICENSE.txt"><img alt="GNU GPL v3" src="https://img.shields.io/badge/license-GPL--3.0-3DA639?style=for-the-badge"></a>
   </p>
@@ -23,11 +23,11 @@ SiR System Monitor is an open-source Windows desktop app that combines live syst
 > [!IMPORTANT]
 > Two experimental Rust paths now live beside the stable Electron application. The [Tauri compatibility rebuild](./rust-rewrite/README.md) carries the mature interface and feature set, while the new [native Rust renderer](./rust-native/README.md) removes WebView2 entirely to deliver the memory reduction expected from a Rust rewrite. Version 2.0.0 makes the native Rust renderer the main release; the 1.4.1 Electron build remains available on the Releases page.
 
-## Native Rust build (2.0.0)
+## Native Rust build (2.0.x)
 
 Version 2.0.0 is the native Rust build, available from the [latest release](https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest). It looks and works like the Electron app but runs without WebView2/Edge, so it uses a fraction of the memory.
 
-- Download `SiR-System-Monitor-Native-Setup-2.0.0.exe`. It installs as **SiR System Monitor Native** beside the Electron app rather than replacing it; uninstall the 1.4.x app yourself once you have moved over.
+- Download `SiR-System-Monitor-Native-Setup-2.0.1.exe`. It installs as **SiR System Monitor Native** beside the Electron app rather than replacing it; uninstall the 1.4.x app yourself once you have moved over.
 - The installer installs or updates the bundled PawnIO 2.2.0 driver, removing an older PawnIO first.
 - Bring your setup across with **Settings → Import**: backups exported from 1.4.x are converted automatically.
 - Updates come from the same `latest.yml` release feed; the app verifies the installer's SHA-512 before running it.

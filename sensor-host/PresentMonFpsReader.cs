@@ -26,7 +26,11 @@ namespace SiR.SensorHost
     {
         private const int RetryDelayMilliseconds = 1250;
         private const double SampleRetentionMilliseconds = 2500;
-        private const double FpsWindowMilliseconds = 1200;
+        private const double FpsWindowMilliseconds = 750;
+        // ETW hands real-time events to PresentMon only when a 64 KB buffer fills or its
+        // one-second flush timer fires, so FPS changes arrived in one-second bursts.
+        // Flushing the session ourselves delivers frames about ten times a second.
+        private const int SessionFlushIntervalMilliseconds = 100;
         private const int FrameGenerationProbeDurationMilliseconds = 2500;
         private const int FrameGenerationProbeIntervalMilliseconds = 30000;
         private const int FrameGenerationStateRetentionMilliseconds = 45000;
@@ -63,6 +67,13 @@ namespace SiR.SensorHost
             "sirsystemmonitor.exe",
             "sir system monitor.exe",
             "sir-system-monitor-rust.exe",
+            "sir-system-monitor-native.exe",
+            "vlc.exe",
+            "mpc-hc64.exe",
+            "mpc-hc.exe",
+            "potplayermini64.exe",
+            "mpv.exe",
+            "obs64.exe",
             "electron.exe",
             "codex.exe",
             "discord.exe",
@@ -103,6 +114,23 @@ namespace SiR.SensorHost
         private int _frameGenerationProbeObservedProcessId;
         private bool _frameGenerationObservedInCurrentProbe;
         private PresentMonFpsSnapshot _lastSnapshot;
+        private System.Threading.Thread _flushThread;
+        private bool _captureRestarting;
+        private readonly Dictionary<int, GameCheck> _gameChecks = new Dictionary<int, GameCheck>();
+        private static readonly string[] GameLibraryFolders =
+        {
+            "\\steamapps\\common\\",
+            "\\epic games\\",
+            "\\gog galaxy\\games\\",
+            "\\gog games\\",
+            "\\xboxgames\\",
+            "\\riot games\\",
+            "\\ea games\\",
+            "\\ubisoft game launcher\\games\\",
+            "\\rockstar games\\",
+            "\\amazon games\\library\\",
+            "\\itch\\apps\\"
+        };
         private DateTime _lastSnapshotUtc = DateTime.MinValue;
 
         public PresentMonFpsReader()
@@ -111,6 +139,34 @@ namespace SiR.SensorHost
             _sessionName = SessionPrefix + Process.GetCurrentProcess().Id;
             _gpuProfile = DetectGpuAdapters();
             _jobHandle = CreateKillOnCloseJob();
+            // A dedicated thread, not a timer: if Windows is slow to answer a flush (for
+            // example while a capture is stopping), only this thread waits. Timer callbacks
+            // would pile up on the shared thread pool and starve the rest of the host.
+            _flushThread = new System.Threading.Thread(FlushLoop);
+            _flushThread.IsBackground = true;
+            _flushThread.Name = "PresentMon session flush";
+            _flushThread.Start();
+        }
+
+        private void FlushLoop()
+        {
+            while (true)
+            {
+                System.Threading.Thread.Sleep(SessionFlushIntervalMilliseconds);
+                bool flush;
+                lock (_sync)
+                {
+                    if (_disposed) return;
+                    // Leave a freshly started capture alone until PresentMon is delivering.
+                    flush = !_captureRestarting && _process != null && !_process.HasExited &&
+                            _lastFrameArrivalUtc != DateTime.MinValue;
+                }
+                if (flush)
+                {
+                    try { ControlSession(_sessionName, EventTraceControlFlush); }
+                    catch { }
+                }
+            }
         }
 
         public bool IsAvailable
@@ -238,7 +294,8 @@ namespace SiR.SensorHost
                 int foregroundProcessId = GetForegroundProcessId();
                 FrameCandidate selected = candidates
                     .Where(candidate => candidate.ProcessId == foregroundProcessId &&
-                                        (IsUnknownApplication(candidate.Application) || !IsExcludedApplication(candidate.Application)))
+                                        (IsUnknownApplication(candidate.Application) || !IsExcludedApplication(candidate.Application)) &&
+                                        IsGameProcess(candidate.ProcessId))
                     .OrderByDescending(candidate => candidate.SampleCount)
                     .FirstOrDefault();
 
@@ -248,7 +305,7 @@ namespace SiR.SensorHost
                 if (selected == null && _lastActiveProcessId > 0)
                 {
                     selected = candidates
-                        .Where(candidate => candidate.ProcessId == _lastActiveProcessId)
+                        .Where(candidate => candidate.ProcessId == _lastActiveProcessId && IsGameProcess(candidate.ProcessId))
                         .OrderByDescending(candidate => candidate.SampleCount)
                         .FirstOrDefault();
                 }
@@ -256,7 +313,7 @@ namespace SiR.SensorHost
                 if (selected == null)
                 {
                     selected = candidates
-                        .Where(candidate => !IsExcludedApplication(candidate.Application))
+                        .Where(candidate => !IsExcludedApplication(candidate.Application) && IsGameProcess(candidate.ProcessId))
                         .OrderByDescending(candidate => candidate.SampleCount)
                         .ThenByDescending(candidate => candidate.LastQpcMilliseconds)
                         .FirstOrDefault();
@@ -337,9 +394,11 @@ namespace SiR.SensorHost
                 return;
 
             int foregroundProcessId = GetForegroundProcessId();
-            int recoveryTargetProcessId = foregroundProcessId > 0 && !IsExcludedProcess(foregroundProcessId)
+            int recoveryTargetProcessId = foregroundProcessId > 0 && !IsExcludedProcess(foregroundProcessId) && IsGameProcess(foregroundProcessId)
                 ? foregroundProcessId
-                : IsSiRProcess(foregroundProcessId) && _lastActiveProcessId > 0 && IsProcessAlive(_lastActiveProcessId)
+                // Keep recovering the game we were measuring while another window (this app,
+                // a browser, Discord) is in front.
+                : _lastActiveProcessId > 0 && IsProcessAlive(_lastActiveProcessId)
                     ? _lastActiveProcessId
                     : 0;
             if (recoveryTargetProcessId <= 0 || !IsProcessAlive(recoveryTargetProcessId))
@@ -444,6 +503,19 @@ namespace SiR.SensorHost
         }
 
         private void RestartCaptureLocked(bool frameGenerationProbeMode)
+        {
+            _captureRestarting = true;
+            try
+            {
+                RestartCaptureCoreLocked(frameGenerationProbeMode);
+            }
+            finally
+            {
+                _captureRestarting = false;
+            }
+        }
+
+        private void RestartCaptureCoreLocked(bool frameGenerationProbeMode)
         {
             Process process = _process;
             _process = null;
@@ -1048,6 +1120,11 @@ namespace SiR.SensorHost
 
         private static uint StopTraceSession(string sessionName)
         {
+            return ControlSession(sessionName, EventTraceControlStop);
+        }
+
+        private static uint ControlSession(string sessionName, uint controlCode)
+        {
             if (String.IsNullOrWhiteSpace(sessionName)) return 1;
             int propertiesSize = Marshal.SizeOf(typeof(EventTraceProperties));
             IntPtr buffer = Marshal.AllocHGlobal(4096);
@@ -1061,7 +1138,7 @@ namespace SiR.SensorHost
                 properties.LoggerNameOffset = (uint)propertiesSize;
                 properties.LogFileNameOffset = (uint)(propertiesSize + 1024);
                 Marshal.StructureToPtr(properties, buffer, false);
-                return ControlTrace(0, sessionName, buffer, EventTraceControlStop);
+                return ControlTrace(0, sessionName, buffer, controlCode);
             }
             catch
             {
@@ -1143,6 +1220,7 @@ namespace SiR.SensorHost
         private const int JobObjectExtendedLimitInformationClass = 9;
         private const uint WnodeFlagTracedGuid = 0x00020000;
         private const uint EventTraceControlStop = 1;
+        private const uint EventTraceControlFlush = 3;
         private const uint ErrorMoreData = 234;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -1215,6 +1293,158 @@ namespace SiR.SensorHost
             public UIntPtr PeakProcessMemoryUsed;
             public UIntPtr PeakJobMemoryUsed;
         }
+
+        // Only games are measured. A process counts as a game when it draws a
+        // fullscreen or borderless window that covers a whole monitor, or when it runs
+        // from a game library folder (Steam, Epic, GOG, Xbox and so on). Ordinary
+        // desktop apps that happen to present frames are ignored.
+        private bool IsGameProcess(int processId)
+        {
+            if (processId <= 0) return false;
+            DateTime nowUtc = DateTime.UtcNow;
+            GameCheck check;
+            if (_gameChecks.TryGetValue(processId, out check) && nowUtc < check.CheckedUtc.AddMilliseconds(2000))
+                return check.IsGame;
+            if (check == null)
+            {
+                if (_gameChecks.Count > 256) _gameChecks.Clear();
+                check = new GameCheck();
+                check.InGameLibrary = IsInGameLibrary(GetProcessPath(processId));
+                _gameChecks[processId] = check;
+            }
+            check.IsGame = check.InGameLibrary || HasFullscreenWindow(processId);
+            check.CheckedUtc = nowUtc;
+            return check.IsGame;
+        }
+
+        private static bool IsInGameLibrary(string path)
+        {
+            if (String.IsNullOrWhiteSpace(path)) return false;
+            string lower = path.ToLowerInvariant();
+            foreach (string folder in GameLibraryFolders)
+            {
+                if (lower.Contains(folder)) return true;
+            }
+            return false;
+        }
+
+        private static string GetProcessPath(int processId)
+        {
+            IntPtr handle = OpenProcess(ProcessQueryLimitedInformation, false, (uint)processId);
+            if (handle == IntPtr.Zero) return "";
+            try
+            {
+                StringBuilder buffer = new StringBuilder(1024);
+                uint size = (uint)buffer.Capacity;
+                return QueryFullProcessImageName(handle, 0, buffer, ref size) ? buffer.ToString() : "";
+            }
+            catch
+            {
+                return "";
+            }
+            finally
+            {
+                CloseHandle(handle);
+            }
+        }
+
+        private static bool HasFullscreenWindow(int processId)
+        {
+            bool found = false;
+            try
+            {
+                EnumWindows(delegate (IntPtr window, IntPtr parameter)
+                {
+                    uint owner;
+                    GetWindowThreadProcessId(window, out owner);
+                    if (owner != (uint)processId || !IsWindowVisible(window) || IsIconic(window))
+                        return true;
+                    // A maximized desktop app keeps its title bar; fullscreen and borderless
+                    // games do not.
+                    int style = GetWindowLong(window, GwlStyle);
+                    if ((style & WsCaption) == WsCaption)
+                        return true;
+                    WindowRect rect;
+                    if (!GetWindowRect(window, out rect))
+                        return true;
+                    IntPtr monitor = MonitorFromWindow(window, MonitorDefaultToNearest);
+                    MonitorInfo info = new MonitorInfo();
+                    info.Size = Marshal.SizeOf(typeof(MonitorInfo));
+                    if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref info))
+                        return true;
+                    if (rect.Left <= info.Monitor.Left && rect.Top <= info.Monitor.Top &&
+                        rect.Right >= info.Monitor.Right && rect.Bottom >= info.Monitor.Bottom)
+                    {
+                        found = true;
+                        return false;
+                    }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch
+            {
+                return false;
+            }
+            return found;
+        }
+
+        private sealed class GameCheck
+        {
+            public bool InGameLibrary;
+            public bool IsGame;
+            public DateTime CheckedUtc = DateTime.MinValue;
+        }
+
+        private delegate bool EnumWindowsProc(IntPtr window, IntPtr parameter);
+        private const uint ProcessQueryLimitedInformation = 0x1000;
+        private const int GwlStyle = -16;
+        private const int WsCaption = 0x00C00000;
+        private const uint MonitorDefaultToNearest = 2;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WindowRect
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MonitorInfo
+        {
+            public int Size;
+            public WindowRect Monitor;
+            public WindowRect Work;
+            public uint Flags;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr parameter);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr window);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr window);
+
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(IntPtr window, int index);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr window, out WindowRect rect);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint access, bool inheritHandle, uint processId);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder name, ref uint size);
 
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();

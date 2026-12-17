@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.1 - 2026-12-17
+
+- Fixed **Minimize to tray** leaving the app on the taskbar when **Start minimized** is also on. The window was being shown after its first frame while the app still believed it was in the tray; it now stays hidden until opened from the tray. Minimizing is also caught directly from the title bar, taskbar or Win+Down, so it goes to the tray every time.
+- FPS now only follows games. A program counts as a game when it shows a fullscreen or borderless window covering a whole monitor, or when it runs from a game library folder (Steam, Epic, GOG, Xbox, Riot, EA, Ubisoft, Rockstar, Amazon, itch). Desktop apps that draw frames, media players and OBS are no longer picked up.
+- FPS reacts much faster. Windows only handed frame data to PresentMon in one-second bursts; the sensor host now flushes the capture session ten times a second from its own thread and averages over the last 0.75 s instead of 1.2 s, so FPS changes show up on the next refresh.
+- FPS capture recovers on its own again when it stalls while another window (this app, a browser, Discord) is in front of the game.
+- Discord Rich Presence matches the Electron build again: `Desktop dashboard | v2.0.1`, elapsed time, the SiR artwork with a version tooltip, and a **Project** button. It no longer shows `SiR System Monitor Native`.
+
 ## 2.0.0 - 2026-12-17 (native Rust build)
 
 The native Rust rebuild is now the main release. It installs as its own app (**SiR System Monitor Native**) beside the 1.4.x Electron build, uses far less memory, and runs no WebView2/Edge processes. Existing 1.4.x installs are offered it through their normal update check; use **Settings → Import** with a 1.4.x backup to bring your setup across. 2.0.0-beta.1 remains available as a pre-release.

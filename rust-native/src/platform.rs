@@ -224,6 +224,109 @@ pub fn remove_window_frame(title: &str) -> bool {
 pub fn remove_window_frame(_title: &str) -> bool {
     true
 }
+
+/// Minimize-to-tray support. eframe stops running the app while its window is
+/// minimized, so the app never sees the minimize in time to hide the window and it
+/// stays on the taskbar. Instead the minimize command (title bar button, taskbar
+/// click, Win+Down) is caught here, before Windows minimizes anything, and handed to
+/// the app as a request to hide the window to the tray.
+pub mod minimize_to_tray {
+    use std::sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    static ENABLED: AtomicBool = AtomicBool::new(false);
+    static REQUESTED: AtomicBool = AtomicBool::new(false);
+    static WAKE: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+    /// Whether a minimize should go to the tray instead of the taskbar.
+    pub fn set_enabled(enabled: bool) {
+        ENABLED.store(enabled, Ordering::Relaxed);
+    }
+
+    /// True once after a minimize was turned into a hide-to-tray request.
+    pub fn take_request() -> bool {
+        REQUESTED.swap(false, Ordering::Relaxed)
+    }
+
+    /// Hooks this process's window titled `title`; `wake` asks the app for a frame.
+    /// Returns true once the window was found.
+    #[cfg(windows)]
+    pub fn install(title: &str, wake: impl Fn() + Send + Sync + 'static) -> bool {
+        use windows_sys::Win32::{
+            Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+            UI::Shell::{DefSubclassProc, SetWindowSubclass},
+            UI::WindowsAndMessaging::{SC_MINIMIZE, WM_SYSCOMMAND},
+        };
+        unsafe extern "system" fn intercept(
+            hwnd: HWND,
+            message: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+            _: usize,
+            _: usize,
+        ) -> LRESULT {
+            if message == WM_SYSCOMMAND
+                && (wparam & 0xFFF0) == SC_MINIMIZE as usize
+                && ENABLED.load(Ordering::Relaxed)
+            {
+                REQUESTED.store(true, Ordering::Relaxed);
+                if let Some(wake) = WAKE.get() {
+                    wake();
+                }
+                return 0;
+            }
+            unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+        }
+        let Some(hwnd) = super::find_own_window(title) else {
+            return false;
+        };
+        let _ = WAKE.set(Box::new(wake));
+        unsafe { SetWindowSubclass(hwnd, Some(intercept), 0x5153, 0) };
+        true
+    }
+
+    #[cfg(not(windows))]
+    pub fn install(_title: &str, _wake: impl Fn() + Send + Sync + 'static) -> bool {
+        true
+    }
+}
+
+/// Finds this process's top-level window with exactly the given title.
+#[cfg(windows)]
+fn find_own_window(title: &str) -> Option<windows_sys::Win32::Foundation::HWND> {
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM},
+        UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, GetWindowThreadProcessId},
+    };
+    struct Search {
+        title: Vec<u16>,
+        found: HWND,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> i32 {
+        let search = unsafe { &mut *(data as *mut Search) };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid != std::process::id() {
+            return 1;
+        }
+        let mut buffer = [0u16; 128];
+        let length = unsafe { GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) }
+            .max(0) as usize;
+        if buffer[..length] == search.title[..] {
+            search.found = hwnd;
+            return 0;
+        }
+        1
+    }
+    let mut search = Search {
+        title: title.encode_utf16().collect(),
+        found: std::ptr::null_mut(),
+    };
+    unsafe { EnumWindows(Some(visit), &mut search as *mut Search as LPARAM) };
+    (!search.found.is_null()).then_some(search.found)
+}
 pub fn executable_dir() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()

@@ -32,11 +32,32 @@ impl DiscordPresence {
             return self.status();
         }
         let mut client = DiscordIpcClient::new(DISCORD_CLIENT_ID);
+        // Same presence as the Electron build: details, version line, elapsed time,
+        // the app's artwork and a link to the project.
+        let version = env!("CARGO_PKG_VERSION");
+        let state = format!("Desktop dashboard | v{version}");
+        let small_text = format!("Version {version}");
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs() as i64)
+            .unwrap_or(0);
         match client.connect().and_then(|_| {
             client.set_activity(
                 activity::Activity::new()
                     .details("Monitoring system performance")
-                    .state(crate::branding::APP_NAME),
+                    .state(&state)
+                    .timestamps(activity::Timestamps::new().start(started))
+                    .assets(
+                        activity::Assets::new()
+                            .large_image("sir_sm_circle")
+                            .large_text("SiR System Monitor")
+                            .small_image("sir_sm_circle")
+                            .small_text(&small_text),
+                    )
+                    .buttons(vec![activity::Button::new(
+                        "Project",
+                        "https://github.com/KaMiKaZeE1221/SiR-System-Monitor",
+                    )]),
             )
         }) {
             Ok(()) => {

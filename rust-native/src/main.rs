@@ -436,6 +436,7 @@ struct NativeMonitorApp {
     hotkey_error: Option<String>,
     instance: InstanceGuard,
     window_hidden: bool,
+    minimize_hook: bool,
     paint_while_hidden: bool,
     exiting: bool,
 
@@ -574,6 +575,7 @@ impl NativeMonitorApp {
         let mut app = Self {
             history: HistoryStore::new(history_capacity),
             window_hidden: start_hidden && tray.is_some(),
+            minimize_hook: false,
             _tray: tray,
             settings,
             settings_path,
@@ -1029,7 +1031,26 @@ impl NativeMonitorApp {
                 self.shutdown();
             }
         }
-        if minimized && !self.window_hidden && self.behavior_flag("minimizeToTray") && self._tray.is_some() {
+        // eframe always shows the window after its first frame, even when it was created
+        // hidden for Start minimized. Hide it again until the app is opened from the tray,
+        // otherwise it sits on the taskbar while the app thinks it is in the tray.
+        if self.window_hidden && self.started_at.elapsed() < Duration::from_secs(3) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        let to_tray = self.behavior_flag("minimizeToTray") && self._tray.is_some();
+        if !self.minimize_hook {
+            let title = format!("{} v{}", platform::WINDOW_TITLE, env!("CARGO_PKG_VERSION"));
+            let wake = ctx.clone();
+            self.minimize_hook =
+                platform::minimize_to_tray::install(&title, move || wake.request_repaint());
+        }
+        platform::minimize_to_tray::set_enabled(to_tray);
+        if platform::minimize_to_tray::take_request() && !self.window_hidden {
+            self.hide_window(ctx);
+        }
+        // Fallback for a minimize that skips the window's system menu (such as Win+M).
+        if minimized && !self.window_hidden && to_tray {
             self.hide_window(ctx);
             // Restore the minimized state so the window comes back normally from the tray.
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
