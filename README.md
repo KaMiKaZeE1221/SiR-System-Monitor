@@ -46,6 +46,7 @@ Version 2.0.0 is the native Rust build, available from the [latest release](http
 | **App telemetry** | Monitor SiR's own CPU/RAM use, uptime, process/window counts, refresh timing, sensor counts, active alerts, and Web Monitor connections. |
 | **Built-in diagnostics** | Run support-oriented checks, copy a combined report, or create a privacy-scrubbed ZIP support bundle directly from the app. |
 | **Layered crash recovery** | Automatically restarts a stalled sensor collector, reloads a failed dashboard/GPU renderer, or relaunches the full app after an unrecoverable crash. |
+| **Configurable motion** | Independently control settings, dialog, Summary transition, and sensor-card icon animations, with matching Web Monitor behavior. |
 | **Profiles and portability** | Save named profiles or export the complete setup to JSON for backup and transfer. |
 
 Sensor groups include **FPS, CPU, GPU, Memory, PSU, Fans, Network, Ping, Drives, App, and Other**. FPS, generated-FPS, and frame-time values appear when an enabled source provides them. Generated FPS requires the game or display driver to expose an explicit generated-frame type to the bundled PresentMon collector; unsupported paths are left at zero rather than estimated.
@@ -89,6 +90,7 @@ Get the latest Windows installer or portable build from [GitHub Releases](https:
 2. Leave **Settings → Monitoring → Sensor Sources → Built-in Sensors** enabled.
 3. Open **Monitoring → Visible Sensors** and **Sensor Selection** to choose and arrange the readings you want.
 4. Choose separate normal and Summary card presets under **Appearance → Layout**, or select **Custom** for either mode to resize its cards independently.
+5. Fine-tune interface motion under **Appearance → Animations**, including the effects mirrored to the Web Monitor.
 6. Enable **Enhanced Hardware Sensors** only if you want the additional readings supported by your hardware.
 7. Optionally configure the overlay, alerts, guarded fan control, Web Monitor, startup behavior, and a settings profile. Use **Diagnostics → Create Support Bundle** when preparing a privacy-scrubbed support archive.
 
@@ -191,6 +193,7 @@ Normal and Summary geometry and card order are stored separately, so resizing or
 - Font family, size, bold text, and monospace value controls
 - Celsius or Fahrenheit temperature display
 - Optional glow-effect disable switch
+- Optional settings-animation disable switch
 
 ## On-screen overlay
 

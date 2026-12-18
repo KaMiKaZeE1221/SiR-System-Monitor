@@ -190,10 +190,7 @@ impl NativeMonitorApp {
         let theme = self.theme.clone();
         let width = (ctx.content_rect().width() - 80.0).min(620.0);
         let mut choice = None;
-        let response = egui::Modal::new(egui::Id::unique("enhanced-confirm-dialog"))
-            .frame(self.modal_frame())
-            .backdrop_color(Color32::from_black_alpha(150))
-            .show(ctx, |ui| {
+        let response = crate::motion::modal(ctx, egui::Id::unique("enhanced-confirm-dialog"), &theme.motion, self.modal_frame(), Color32::from_black_alpha(150), |ui| {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if self.dialog_header(ui, Some(icon::SHIELD_LOCK_FILL), "Enable Enhanced Hardware Sensors?", None, width) {
@@ -274,10 +271,7 @@ impl NativeMonitorApp {
         let theme = self.theme.clone();
         let width = (ctx.content_rect().width() - 80.0).min(560.0);
         let mut choice = None;
-        let response = egui::Modal::new(egui::Id::unique("import-settings-dialog"))
-            .frame(self.modal_frame())
-            .backdrop_color(Color32::from_black_alpha(150))
-            .show(ctx, |ui| {
+        let response = crate::motion::modal(ctx, egui::Id::unique("import-settings-dialog"), &theme.motion, self.modal_frame(), Color32::from_black_alpha(150), |ui| {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if self.dialog_header(ui, None, "Import Settings", None, width) {
@@ -446,10 +440,7 @@ impl NativeMonitorApp {
         let width = (screen.width() - 80.0).min(1080.0);
         let height = (screen.height() - 70.0).min(900.0);
         let mut close = false;
-        let response = egui::Modal::new(egui::Id::unique("diagnostics-dialog"))
-            .frame(self.modal_frame())
-            .backdrop_color(Color32::from_black_alpha(150))
-            .show(ctx, |ui| {
+        let response = crate::motion::modal(ctx, egui::Id::unique("diagnostics-dialog"), &theme.motion, self.modal_frame(), Color32::from_black_alpha(150), |ui| {
                 ui.set_width(width);
                 ui.set_max_height(height);
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -599,10 +590,7 @@ impl NativeMonitorApp {
         let width = (screen.width() - 80.0).clamp(320.0, 760.0);
         let height = (screen.height() - 60.0).clamp(240.0, 900.0);
         let mut close = false;
-        let response = egui::Modal::new(egui::Id::unique(if fan { "fan-guide" } else { "setup-guide" }))
-            .frame(self.modal_frame())
-            .backdrop_color(Color32::from_black_alpha(150))
-            .show(ctx, |ui| {
+        let response = crate::motion::modal(ctx, egui::Id::unique(if fan { "fan-guide" } else { "setup-guide" }), &theme.motion, self.modal_frame(), Color32::from_black_alpha(150), |ui| {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing.y = 0.0;
                 close |= self.dialog_header(ui, None, title, None, width);
@@ -695,9 +683,7 @@ impl NativeMonitorApp {
             .sensor(&id)
             .map(|sensor| sensor.name.clone())
             .unwrap_or_default();
-        let response = egui::Modal::new(egui::Id::unique("rename-sensor"))
-            .frame(self.modal_frame().inner_margin(egui::Margin::same(16)))
-            .show(ctx, |ui| {
+        let response = crate::motion::modal(ctx, egui::Id::unique("rename-sensor"), &theme.motion, self.modal_frame().inner_margin(egui::Margin::same(16)), Color32::from_black_alpha(100), |ui| {
                 ui.set_width(380.0);
                 ui.label(
                     RichText::new("Rename sensor")

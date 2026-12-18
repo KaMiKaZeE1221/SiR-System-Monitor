@@ -68,6 +68,12 @@ const SECTIONS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "Appearance",
+        "Animations",
+        icon::STARS,
+        "motion transitions speed intensity dropdowns dialogs icons",
+    ),
+    (
+        "Appearance",
         "On-Screen Overlay",
         icon::PC_DISPLAY_HORIZONTAL,
         "osd hotkey position opacity game display font spacing unit scale line limits category order colors",
@@ -338,7 +344,14 @@ impl NativeMonitorApp {
                                 Pos2::new(rect.left() + 13.0, rect.center().y - 17.0),
                                 Vec2::splat(34.0),
                             );
-                            theme::paint_icon_box(painter, &theme, box_rect, glyph);
+                            let pulse = crate::motion::focus_pulse(
+                                ui.ctx(),
+                                ui.scope_id().with(("group-icon", group)),
+                                response.hovered(),
+                                &theme.motion,
+                                theme.motion.settings_icons,
+                            );
+                            theme::paint_icon_box_animated(painter, &theme, box_rect, glyph, pulse);
                             painter.text(
                                 Pos2::new(rect.left() + 60.0, rect.top() + 22.0),
                                 Align2::LEFT_CENTER,
@@ -390,7 +403,15 @@ impl NativeMonitorApp {
                                     self.open_groups.insert(group);
                                 }
                             }
-                            if open {
+                            let motion = theme.motion.clone();
+                            crate::motion::reveal(
+                                ui,
+                                egui::Id::unique(("settings-group", group)),
+                                open,
+                                motion.group,
+                                motion.disclosure_distance,
+                                motion.settings_dropdowns,
+                                |ui| {
                                 egui::Frame::new()
                                     .fill(theme.panel_row)
                                     .corner_radius(egui::CornerRadius {
@@ -420,7 +441,8 @@ impl NativeMonitorApp {
                                             );
                                         }
                                     });
-                            }
+                                },
+                            );
                         });
                 }
                 if !any {
@@ -540,12 +562,21 @@ impl NativeMonitorApp {
             8.0,
             theme.accent.gamma_multiply(if open { 0.16 } else { 0.10 }),
         );
-        painter.text(
+        let pulse = crate::motion::focus_pulse(
+            ui.ctx(),
+            egui::Id::unique(("section-icon", title)),
+            response.hovered(),
+            &theme.motion,
+            theme.motion.settings_icons,
+        );
+        crate::motion::paint_icon(
+            painter,
             icon_rect.center(),
-            Align2::CENTER_CENTER,
             glyph,
             kit::icon_font(theme, 13.0),
             theme.settings_icon,
+            pulse.0,
+            pulse.1,
         );
         let title_galley =
             painter.layout_no_wrap(title.to_owned(), kit::bold(theme, 12.0), theme.text);
@@ -579,7 +610,15 @@ impl NativeMonitorApp {
                 self.open_sections.insert(title);
             }
         }
-        if open {
+        let motion = theme.motion.clone();
+        crate::motion::reveal(
+            ui,
+            egui::Id::unique(("settings-section", title)),
+            open,
+            motion.section,
+            motion.disclosure_distance,
+            motion.settings_dropdowns,
+            |ui| {
             // `.settings-section-content`: margin 0 5 8, padding 5 9 13 13, 2px accent rail.
             ui.add_space(0.0);
             let background = ui.painter().add(egui::Shape::Noop);
@@ -629,7 +668,8 @@ impl NativeMonitorApp {
                     ),
                 ]),
             );
-        }
+            },
+        );
         if !last {
             let y = ui.cursor().top();
             ui.painter().line_segment(
@@ -651,6 +691,7 @@ impl NativeMonitorApp {
             "Color Theme" => self.section_color_theme(ui, theme),
             "Layout" => self.section_layout(ui, theme),
             "Font Settings" => self.section_fonts(ui, theme),
+            "Animations" => self.section_animations(ui, theme),
             "On-Screen Overlay" => self.section_overlay(ui, theme),
             "Temperature Unit" => {
                 let options = strings(&[("C", "Celsius (°C)"), ("F", "Fahrenheit (°F)")]);
@@ -1006,6 +1047,85 @@ impl NativeMonitorApp {
             &mut layout.mono_values,
         );
         changed |= kit::switch_row(ui, theme, "Disable glow effects", &mut layout.disable_glow);
+        if changed {
+            self.mark_dirty();
+        }
+    }
+
+    fn section_animations(&mut self, ui: &mut Ui, theme: &Theme) {
+        let animations = &mut self.settings.layout.animations;
+        let mut changed = kit::switch_row_styled(
+            ui,
+            theme,
+            "Enable interface animations",
+            &mut animations.enabled,
+            true,
+            CardStyle::Highlight,
+        );
+        let enabled = animations.enabled;
+        let mut items: [(&str, &mut bool); 5] = [
+            ("Settings dropdowns", &mut animations.settings_dropdowns),
+            ("Menus & dialogs", &mut animations.dialogs),
+            ("Dashboard & Summary", &mut animations.views),
+            ("Sensor card icons", &mut animations.sensor_icons),
+            ("Settings icons", &mut animations.settings_icons),
+        ];
+        // `#animationFeatureControls` has no `visibility-options` class, so it is a plain stack.
+        changed |= kit::switch_grid(ui, theme, f32::MAX, &mut items, enabled).is_some();
+        let speeds = strings(&[
+            ("calm", "Calm"),
+            ("standard", "Standard"),
+            ("lively", "Lively"),
+        ]);
+        let intensities = strings(&[
+            ("gentle", "Gentle"),
+            ("balanced", "Balanced"),
+            ("expressive", "Expressive"),
+        ]);
+        let mut speed = animations.speed.clone();
+        let mut intensity = animations.intensity.clone();
+        let (a, b) = kit::two_columns(
+            ui,
+            8.0,
+            |ui, width| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.set_opacity(if enabled { 1.0 } else { 0.48 });
+                kit::caption(ui, theme, "Animation speed");
+                kit::select_enabled(
+                    ui,
+                    theme,
+                    "animation-speed",
+                    width,
+                    &speeds,
+                    &mut speed,
+                    enabled,
+                )
+            },
+            |ui, width| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.set_opacity(if enabled { 1.0 } else { 0.48 });
+                kit::caption(ui, theme, "Motion intensity");
+                kit::select_enabled(
+                    ui,
+                    theme,
+                    "animation-intensity",
+                    width,
+                    &intensities,
+                    &mut intensity,
+                    enabled,
+                )
+            },
+        );
+        changed |= a || b;
+        let animations = &mut self.settings.layout.animations;
+        animations.speed = speed;
+        animations.intensity = intensity;
+        note_gap(ui);
+        kit::note(
+            ui,
+            theme,
+            "These lightweight effects are saved with profiles and apply to both the app and the Web Monitor: settings dropdowns, dialogs and menus, the Dashboard and Summary switch, and card and settings icons when you hover over them.",
+        );
         if changed {
             self.mark_dirty();
         }

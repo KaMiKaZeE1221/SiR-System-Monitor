@@ -1,7 +1,7 @@
 //! Header bar, sensor card grid and Summary mode.
 
 use eframe::egui::{
-    self, Align2, Color32, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
+    self, Color32, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 
 use crate::{
@@ -347,9 +347,34 @@ impl NativeMonitorApp {
             let (grid_rect, _) = ui.allocate_exact_size(Vec2::new(available, total_height), Sense::hover());
             let pointer = ui.input(|input| input.pointer.interact_pos());
             let released = ui.input(|input| input.pointer.any_released());
+            // Dashboard ↔ Summary: cards rise (or drop) into place and fade in.
+            let transition = {
+                let ctx = ui.ctx().clone();
+                let key = egui::Id::unique("view-transition");
+                let time = ctx.input(|input| input.time);
+                let (last, start) = ctx.data(|data| data.get_temp::<(bool, f64)>(key)).unwrap_or((summary, f64::NEG_INFINITY));
+                let start = if last != summary && theme.motion.views { time } else { start };
+                ctx.data_mut(|data| data.insert_temp(key, (summary, start)));
+                let t = ((time - start) as f32 / theme.motion.view.max(0.05)).max(0.0);
+                (t < 1.0).then(|| {
+                    ctx.request_repaint();
+                    crate::motion::ease_out(t)
+                })
+            };
 
             for (index, group) in groups.iter().enumerate() {
-                let card_rect = placed[index].translate(grid_rect.min.to_vec2());
+                let mut card_rect = placed[index].translate(grid_rect.min.to_vec2());
+                let mut opacity = 1.0;
+                if let Some(progress) = transition {
+                    let motion = &theme.motion;
+                    let distance = motion.view_distance * if summary { 1.0 } else { -0.8 };
+                    let scale = motion.view_scale + (1.0 - motion.view_scale) * progress;
+                    card_rect = Rect::from_center_size(
+                        card_rect.center() + Vec2::new(0.0, distance * (1.0 - progress)),
+                        card_rect.size() * scale,
+                    );
+                    opacity = 0.45 + 0.55 * progress;
+                }
                 if !ui.is_rect_visible(card_rect) {
                     continue;
                 }
@@ -358,7 +383,10 @@ impl NativeMonitorApp {
                 if dragging_here {
                     drop_target = Some(index);
                 }
+                let previous_opacity = ui.opacity();
+                ui.set_opacity(previous_opacity * opacity);
                 let (title_drag, grip_drag) = self.sensor_card(ui, &theme, group, card_rect, summary, dragging_here, &mut actions);
+                ui.set_opacity(previous_opacity);
                 if title_drag.drag_started() {
                     self.dragging_group = Some(group.clone());
                 }
@@ -433,92 +461,117 @@ impl NativeMonitorApp {
         drop_highlight: bool,
         actions: &mut Vec<Action>,
     ) -> (egui::Response, egui::Response) {
-        let style = theme.style.as_str();
         let painter = ui.painter().clone();
-        let mut fill = theme.card;
-        let mut outline = theme.outline;
-        let mut radius = 2.0;
-        match style {
-            "neon" => outline = theme.accent,
-            "minimal" => outline = Color32::TRANSPARENT,
-            "glass" => {
-                fill = if theme.dark {
-                    Color32::from_rgb(0x15, 0x1a, 0x17)
-                } else {
-                    fill
-                };
-                outline = theme.accent.gamma_multiply(0.35);
-                radius = 12.0;
+        let look = card_look(theme);
+        let radius = look.radius;
+        for card_shadow in &look.shadows {
+            painter.add(card_shadow.as_shape(rect, corner(radius)));
+        }
+        if look.rail {
+            // `border-left: 4px solid accent-light` on a rounded card.
+            painter.rect_filled(rect, radius, theme.accent_light);
+            let inner = Rect::from_min_max(Pos2::new(rect.left() + 4.0, rect.top()), rect.max);
+            painter.rect_filled(
+                inner,
+                egui::CornerRadius { nw: 8, sw: 8, ne: radius as u8, se: radius as u8 },
+                if drop_highlight { theme.accent_light } else { look.border },
+            );
+            painter.rect_filled(
+                Rect::from_min_max(inner.min + Vec2::new(0.0, 1.0), inner.max - Vec2::splat(1.0)),
+                egui::CornerRadius { nw: 8, sw: 8, ne: radius as u8 - 1, se: radius as u8 - 1 },
+                look.fill,
+            );
+        } else {
+            match look.fill_top {
+                Some(top) => {
+                    let (top_y, height, bottom) = (rect.top(), rect.height().max(1.0), look.fill);
+                    gradient_rect(&painter, rect, [radius; 4], |point| {
+                        mix(bottom, top, ((point.y - top_y) / height).clamp(0.0, 1.0))
+                    });
+                }
+                None => {
+                    painter.rect_filled(rect, radius, look.fill);
+                }
             }
-            _ => {}
         }
-        if drop_highlight {
-            outline = theme.accent_light;
+        if look.split_band {
+            let band = Rect::from_min_max(
+                rect.min + Vec2::splat(1.0),
+                Pos2::new(rect.right() - 1.0, rect.top() + TITLE_HEIGHT - 6.0),
+            );
+            let left = mix(theme.accent, theme.card, 0.28);
+            let right = mix(theme.card, theme.bg, 0.92);
+            let (band_left, band_width) = (band.left(), band.width().max(1.0));
+            gradient_rect(&painter, band, [radius - 1.0, radius - 1.0, 0.0, 0.0], |point| {
+                mix(right, left, ((point.x - band_left) / band_width).clamp(0.0, 1.0))
+            });
+            painter.line_segment(
+                [Pos2::new(band.left(), band.bottom()), Pos2::new(band.right(), band.bottom())],
+                Stroke::new(1.0, mix(theme.accent_light, theme.outline, 0.40)),
+            );
         }
-        if style == "neon" && theme.glow {
+        if look.glass_highlight {
+            // `inset 0 1px 0 rgba(255,255,255,.06)`.
+            painter.line_segment(
+                [
+                    Pos2::new(rect.left() + radius * 0.6, rect.top() + 1.5),
+                    Pos2::new(rect.right() - radius * 0.6, rect.top() + 1.5),
+                ],
+                Stroke::new(1.0, alpha(Color32::WHITE, 0.06)),
+            );
+        }
+        if !look.rail || drop_highlight {
             painter.rect_stroke(
-                rect.expand(2.0),
-                radius + 2.0,
-                Stroke::new(3.0, theme.accent.gamma_multiply(0.25)),
-                StrokeKind::Outside,
-            );
-        }
-        painter.rect(
-            rect,
-            radius,
-            fill,
-            Stroke::new(if drop_highlight { 2.0 } else { 1.0 }, outline),
-            StrokeKind::Inside,
-        );
-        if style == "rail" {
-            painter.rect_filled(
-                Rect::from_min_size(rect.min, Vec2::new(4.0, rect.height())),
-                egui::CornerRadius {
-                    nw: 2,
-                    sw: 2,
-                    ne: 0,
-                    se: 0,
-                },
-                theme.accent,
-            );
-        }
-        if style == "split" {
-            painter.rect_filled(
-                Rect::from_min_size(
-                    rect.min + Vec2::splat(1.0),
-                    Vec2::new(rect.width() - 2.0, TITLE_HEIGHT - 4.0),
+                rect,
+                radius,
+                Stroke::new(
+                    if drop_highlight { 2.0 } else { look.border_width },
+                    if drop_highlight { theme.accent_light } else { look.border },
                 ),
-                1.0,
-                if theme.dark {
-                    Color32::from_rgb(0x1b, 0x1b, 0x1b)
-                } else {
-                    Color32::from_rgb(0xf0, 0xf2, 0xf1)
-                },
+                StrokeKind::Inside,
             );
         }
 
-        // Title.
+        // Title: the icon plays the focus animation while the pointer enters the card.
         let title_y = rect.top() + 26.0;
-        let title_font = if style == "terminal" {
-            egui::FontId::new(theme.px(17.0), egui::FontFamily::Name("mono".into()))
-        } else {
-            theme.bold_font(17.0)
-        };
-        let icon_rect = painter.text(
+        let title_size = 17.0 * look.title_scale;
+        let title_font = theme.bold_font(title_size);
+        let pulse = crate::motion::focus_pulse(
+            ui.ctx(),
+            egui::Id::unique(("card-icon", group)),
+            ui.rect_contains_pointer(rect),
+            &theme.motion,
+            theme.motion.sensor_icons,
+        );
+        let icon_rect = crate::motion::paint_icon_left(
+            &painter,
             Pos2::new(rect.left() + CARD_PAD, title_y),
-            Align2::LEFT_CENTER,
-            theme::group_icon(group),
+            theme::group_icon_for(&theme.style, group),
             theme.icon_font(16.0),
             theme.icon,
+            pulse.0,
+            pulse.1,
         );
-        let job = theme::spaced(group_label(group), 1.2, title_font, theme.title);
+        let spacing = theme.px(title_size) * look.title_spacing_em;
+        let job = theme::spaced(group_label(group), spacing, title_font, theme.title);
         let galley = painter.layout_job(job);
         painter.galley(
             Pos2::new(icon_rect.right() + 9.0, title_y - galley.size().y / 2.0),
             galley,
             theme.title,
         );
-        if style != "split" {
+        if look.live_pill {
+            let pill_font = theme.bold_font(17.0 * 9.0 / 13.0);
+            let job = theme::spaced("LIVE", theme.px(17.0 * 9.0 / 13.0) * 0.08, pill_font, Color32::from_rgb(0x09, 0x18, 0x0f));
+            let text = painter.layout_job(job);
+            let pill = Rect::from_min_size(
+                Pos2::new(rect.right() - CARD_PAD - text.size().x - 14.0, title_y - text.size().y / 2.0 - 2.0),
+                text.size() + Vec2::new(14.0, 4.0),
+            );
+            painter.rect_filled(pill, pill.height() / 2.0, Color32::from_rgb(0x3f, 0xe0, 0x8c));
+            painter.galley(pill.min + Vec2::new(7.0, 2.0), text, Color32::from_rgb(0x09, 0x18, 0x0f));
+        }
+        if !look.split_band {
             painter.line_segment(
                 [
                     Pos2::new(rect.left() + CARD_PAD, rect.top() + TITLE_HEIGHT - 6.0),
@@ -582,27 +635,31 @@ impl NativeMonitorApp {
         sensor: &Sensor,
         width: f32,
         summary: bool,
-        last: bool,
+        _last: bool,
         actions: &mut Vec<Action>,
     ) {
-        let style = theme.style.as_str();
+        let look = card_look(theme);
+        let status = view_mode(&theme.style) == "status";
         let alert = self.sensor_alert(sensor);
-        let value_color = match alert {
-            Some(AlertSeverity::Critical) => theme.critical,
-            Some(AlertSeverity::Warning) => theme.warning,
-            None => theme.value,
+        // Alert rows colour the name and value and get a 2px bar (`.row-alert-*`).
+        let alert_color = match alert {
+            Some(AlertSeverity::Critical) if status => Some(Color32::from_rgb(0xff, 0x8d, 0x8d)),
+            Some(AlertSeverity::Warning) if status => Some(Color32::from_rgb(0xff, 0xe1, 0x7f)),
+            Some(AlertSeverity::Critical) => Some(theme.critical),
+            Some(AlertSeverity::Warning) => Some(theme.warning),
+            None => None,
         };
-        let label_font = if style == "terminal" {
-            egui::FontId::new(theme.px(16.0), egui::FontFamily::Name("mono".into()))
-        } else {
-            theme.label_font(17.0)
-        };
+        let value_color = alert_color.unwrap_or(theme.value);
+        let label_color = alert_color.unwrap_or(theme.label);
+        let indent = if alert_color.is_some() { 10.0 } else { 0.0 };
+        let width = width - indent;
+        let label_font = theme.label_font(17.0);
         let painter = ui.painter().clone();
         let name = self.display_name(sensor).to_owned();
 
         let (label_galley, value_galley, height) = if summary {
             let label_width = (width * 0.36).max(120.0);
-            let label_galley = painter.layout(name, label_font, theme.label, label_width);
+            let label_galley = painter.layout(name, label_font, label_color, label_width);
             let stats = self.summary_job(
                 &painter,
                 theme,
@@ -619,14 +676,24 @@ impl NativeMonitorApp {
             let value_galley =
                 painter.layout_no_wrap(value_text, theme.value_font(17.0), value_color);
             let label_width = (width - value_galley.size().x - 14.0).max(60.0);
-            let label_galley = painter.layout(name, label_font, theme.label, label_width);
+            let label_galley = painter.layout(name, label_font, label_color, label_width);
             let height = (label_galley.size().y + 20.0).max(theme.px(43.0));
             (label_galley, value_galley, height)
         };
         let graphed = self.settings.layout.graph_sensors.contains(&sensor.id);
         let graph_height = if graphed && !summary { 34.0 } else { 0.0 };
-        let (rect, response) =
-            ui.allocate_exact_size(Vec2::new(width, height + graph_height), Sense::click());
+        let (full_rect, response) =
+            ui.allocate_exact_size(Vec2::new(width + indent, height + graph_height), Sense::click());
+        if let Some(color) = alert_color {
+            ui.painter().line_segment(
+                [
+                    Pos2::new(full_rect.left() + 1.0, full_rect.top() + 6.0),
+                    Pos2::new(full_rect.left() + 1.0, full_rect.top() + height - 6.0),
+                ],
+                Stroke::new(2.0, color),
+            );
+        }
+        let rect = Rect::from_min_max(full_rect.min + Vec2::new(indent, 0.0), full_rect.max);
         let row_rect = Rect::from_min_size(rect.min, Vec2::new(width, height));
         let center_y = row_rect.center().y;
         let label_height = label_galley.size().y;
@@ -646,7 +713,7 @@ impl NativeMonitorApp {
         };
         let label_pos = Pos2::new(row_rect.left(), center_y - label_galley.size().y / 2.0);
         let label_baseline = label_pos.y + baseline(&label_galley);
-        painter.galley(label_pos, label_galley, theme.label);
+        painter.galley(label_pos, label_galley, label_color);
         if summary {
             // The stats line shares the first label line's baseline.
             let x = row_rect.left() + (width * 0.36).max(120.0) + 30.0;
@@ -663,13 +730,6 @@ impl NativeMonitorApp {
                 row_rect.right() - value_galley.size().x,
                 label_top + (first_line - value_galley.size().y) / 2.0 + 3.0,
             );
-            if style == "tags" {
-                theme::paint_tag(
-                    &painter,
-                    Rect::from_min_size(pos, value_galley.size()).expand2(Vec2::new(8.0, 3.0)),
-                    value_color,
-                );
-            }
             painter.galley(pos, value_galley, value_color);
         }
         if graphed
@@ -682,14 +742,17 @@ impl NativeMonitorApp {
             );
             sparkline(&painter, graph_rect, &history.samples, theme.graph, theme);
         }
-        if !last && style != "minimal" {
-            painter.line_segment(
-                [
-                    Pos2::new(rect.left(), rect.bottom() - 0.5),
-                    Pos2::new(rect.right(), rect.bottom() - 0.5),
-                ],
-                Stroke::new(1.0, theme.row_sep),
-            );
+        {
+            let ends = [
+                Pos2::new(full_rect.left(), full_rect.bottom() - 0.5),
+                Pos2::new(full_rect.right(), full_rect.bottom() - 0.5),
+            ];
+            let stroke = Stroke::new(1.0, look.row_sep);
+            if look.dashed_rows {
+                painter.extend(egui::Shape::dashed_line(&ends, stroke, 4.0, 3.0));
+            } else {
+                painter.line_segment(ends, stroke);
+            }
         }
         response.context_menu(|ui| {
             if ui.button("Rename…").clicked() {
@@ -856,6 +919,156 @@ fn sparkline(
         })
         .collect::<Vec<_>>();
     painter.line(points, Stroke::new(1.5, color));
+}
+
+/// The Web Monitor's view mode for a style (`body.view-*` in the page).
+pub(crate) fn view_mode(style: &str) -> &str {
+    match style {
+        "neon" => "compact",
+        "minimal" => "wide",
+        "tags" => "status",
+        "terminal" | "rail" | "glass" | "split" => style,
+        _ => "standard",
+    }
+}
+
+/// `color-mix(in srgb, a t, b)`.
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let channel = |x: u8, y: u8| (x as f32 * t + y as f32 * (1.0 - t)).round() as u8;
+    Color32::from_rgb(channel(a.r(), b.r()), channel(a.g(), b.g()), channel(a.b(), b.b()))
+}
+
+fn alpha(color: Color32, amount: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (amount * 255.0).round() as u8)
+}
+
+/// How a card is drawn in each style, taken from the Web Monitor page CSS.
+struct CardLook {
+    fill: Color32,
+    fill_top: Option<Color32>,
+    border: Color32,
+    border_width: f32,
+    radius: f32,
+    shadows: Vec<egui::Shadow>,
+    rail: bool,
+    glass_highlight: bool,
+    split_band: bool,
+    title_spacing_em: f32,
+    title_scale: f32,
+    row_sep: Color32,
+    dashed_rows: bool,
+    live_pill: bool,
+}
+
+fn shadow(offset_y: i8, blur: u8, spread: u8, color: Color32) -> egui::Shadow {
+    egui::Shadow { offset: [0, offset_y], blur, spread, color }
+}
+
+fn card_look(theme: &Theme) -> CardLook {
+    let mut look = CardLook {
+        fill: theme.card,
+        fill_top: None,
+        border: theme.outline,
+        border_width: 1.0,
+        radius: 10.0,
+        shadows: Vec::new(),
+        rail: false,
+        glass_highlight: false,
+        split_band: false,
+        title_spacing_em: 0.08,
+        title_scale: 1.0,
+        row_sep: theme.outline,
+        dashed_rows: false,
+        live_pill: false,
+    };
+    match view_mode(&theme.style) {
+        "compact" => {
+            look.radius = 18.0;
+            look.border = mix(theme.accent_light, theme.outline, 0.40);
+            look.shadows = vec![
+                shadow(0, 0, 1, alpha(theme.accent_light, 0.25)),
+                shadow(10, 24, 0, alpha(theme.accent, 0.18)),
+            ];
+            look.fill_top = Some(mix(theme.card, theme.accent, 0.90));
+        }
+        "wide" => {
+            look.radius = 2.0;
+            look.border_width = 2.0;
+            look.fill = mix(theme.card, theme.bg, 0.88);
+            look.title_spacing_em = 0.12;
+        }
+        "terminal" => {
+            look.radius = 0.0;
+            look.border = mix(theme.accent_light, theme.outline, 0.55);
+            look.fill = mix(theme.bg, theme.card, 0.90);
+            look.title_spacing_em = 0.16;
+            look.title_scale = 12.0 / 13.0;
+            look.dashed_rows = true;
+        }
+        "rail" => {
+            look.radius = 12.0;
+            look.rail = true;
+            look.shadows = vec![shadow(8, 20, 0, alpha(theme.accent, 0.14))];
+            look.title_spacing_em = 0.10;
+        }
+        "glass" => {
+            look.radius = 16.0;
+            look.border = mix(theme.accent_light, theme.outline, 0.26);
+            look.fill = mix(theme.card, theme.bg, 0.72);
+            look.shadows = vec![shadow(10, 24, 0, alpha(Color32::BLACK, 0.35))];
+            look.glass_highlight = true;
+            look.row_sep = mix(theme.outline, look.fill, 0.70);
+        }
+        "split" => {
+            look.radius = 12.0;
+            look.split_band = true;
+            look.shadows = vec![shadow(8, 20, 0, alpha(theme.accent, 0.10))];
+        }
+        "status" => {
+            look.radius = 12.0;
+            look.border = mix(theme.accent_light, theme.outline, 0.45);
+            look.live_pill = true;
+        }
+        _ => {}
+    }
+    if !theme.glow {
+        // `body.no-glow` removes every box-shadow.
+        look.shadows.clear();
+    }
+    look
+}
+
+/// Fills a rounded rectangle whose colour varies with position (CSS gradients).
+fn gradient_rect(painter: &egui::Painter, rect: Rect, radius: [f32; 4], color_at: impl Fn(Pos2) -> Color32) {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let [nw, ne, se, sw] = radius.map(|r| r.min(rect.width() / 2.0).min(rect.height() / 2.0).max(0.0));
+    let corners = [
+        (Pos2::new(rect.left() + nw, rect.top() + nw), nw, PI),
+        (Pos2::new(rect.right() - ne, rect.top() + ne), ne, PI + FRAC_PI_2),
+        (Pos2::new(rect.right() - se, rect.bottom() - se), se, 0.0),
+        (Pos2::new(rect.left() + sw, rect.bottom() - sw), sw, FRAC_PI_2),
+    ];
+    let mut mesh = egui::Mesh::default();
+    let center = rect.center();
+    mesh.colored_vertex(center, color_at(center));
+    for (corner, r, start) in corners {
+        let steps = if r > 0.0 { 8 } else { 0 };
+        for step in 0..=steps {
+            let angle = start + FRAC_PI_2 * step as f32 / steps.max(1) as f32;
+            let point = corner + Vec2::new(angle.cos(), angle.sin()) * r;
+            mesh.colored_vertex(point, color_at(point));
+        }
+    }
+    let count = mesh.vertices.len() as u32;
+    for index in 1..count {
+        let next = if index + 1 < count { index + 1 } else { 1 };
+        mesh.add_triangle(0, index, next);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+fn corner(radius: f32) -> egui::CornerRadius {
+    egui::CornerRadius::same(radius.clamp(0.0, 255.0) as u8)
 }
 
 #[cfg(test)]

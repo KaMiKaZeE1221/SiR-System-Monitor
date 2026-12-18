@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.7 - 2026-12-19
+
+- **Appearance → Animations is back, and every switch now works in the app.** Settings groups and sections slide open and closed, dialogs and menus fade and slide in, dropdowns open with a short reveal, switching between Dashboard and Summary animates the cards, and card and settings icons pulse when you hover over them. Speed (Calm, Standard, Lively) and Intensity (Gentle, Balanced, Expressive) use the same timings as the Web Monitor. Animations are on by default.
+- **Card styles now match the Web Monitor.** Each Sensor Card Style (Neon, Minimal, Glass, Tags, Terminal, Rail, Split and Classic) now draws its cards the way the Web Monitor page does: the same corner radius, borders, shadows and glow, gradient fills, Rail accent bar, Split header band, Glass highlight, Tags LIVE badge, Terminal dashed rows, and the same per-style card icons. Row dividers use the same colour as the page, and sensors in alert get the page's coloured label, value and side bar.
+- Warning and critical colours now match the Web Monitor.
+
 ## 2.0.6 - 2026-12-19
 
 - **Card grid snapping is back.** Resizing a card now snaps to a fine 8 px grid, whether cards are locked together or not, so cards line up exactly and can still be sized precisely. Card positions land on the same grid. The Web Monitor page uses the same 8 px grid for its Custom layout (it was 36 columns wide before), so the app and the page behave the same.

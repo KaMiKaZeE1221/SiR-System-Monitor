@@ -1158,11 +1158,17 @@ pub fn select_enabled(
             .stroke(Stroke::new(1.0, field_border(theme)))
             .corner_radius(8)
             .inner_margin(egui::Margin::same(4));
+        let popup_id = egui::Popup::default_response_id(&response);
         egui::Popup::menu(&response)
             .width(width)
-            .frame(popup_frame)
+            .frame(egui::Frame::NONE)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
             .show(|ui| {
+                // Menus & dialogs animation: the list fades and slides open.
+                let t = crate::motion::appear(ui.ctx(), popup_id, theme.motion.dialog, theme.motion.dialogs);
+                ui.multiply_opacity(t);
+                ui.add_space(-(1.0 - t) * theme.motion.disclosure_distance);
+                popup_frame.show(ui, |ui| {
                 ui.set_min_width(width - 8.0);
                 egui::ScrollArea::vertical()
                     .max_height(360.0)
@@ -1200,6 +1206,7 @@ pub fn select_enabled(
                             }
                         }
                     });
+                });
             });
     }
     response.on_hover_cursor(if enabled {

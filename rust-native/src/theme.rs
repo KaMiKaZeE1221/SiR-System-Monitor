@@ -118,6 +118,26 @@ pub fn group_icon(group: &str) -> &'static str {
     }
 }
 
+/// Card icon per dashboard group and style: the Web Monitor's `groupIconsByMode`.
+pub fn group_icon_for(style: &str, group: &str) -> &'static str {
+    let set: [&'static str; 11] = match crate::ui_dashboard::view_mode(style) {
+        // fps, cpu, gpu, ram, psu, fans, network, latency, drives, app, other
+        "compact" => ["\u{F580}", "\u{F580}", "\u{F15F}", "\u{F2EE}", "\u{F46D}", "\u{F61D}", "\u{F61C}", "\u{F1D6}", "\u{F411}", "\u{F580}", "\u{F589}"],
+        "wide" => ["\u{F673}", "\u{F2D6}", "\u{F6E2}", "\u{F6E3}", "\u{F4F7}", "\u{F670}", "\u{F6D5}", "\u{F1D6}", "\u{F6F9}", "\u{F66B}", "\u{F56B}"],
+        "terminal" => ["\u{F66B}", "\u{F5C2}", "\u{F6A5}", "\u{F2EB}", "\u{F187}", "\u{F130}", "\u{F6EB}", "\u{F66B}", "\u{F6FA}", "\u{F5C2}", "\u{F70E}"],
+        "rail" => ["\u{F45D}", "\u{F2D5}", "\u{F6E2}", "\u{F6E3}", "\u{F4F6}", "\u{F670}", "\u{F3EF}", "\u{F1D5}", "\u{F6F8}", "\u{F6D2}", "\u{F5DB}"],
+        "glass" => ["\u{F30C}", "\u{F2D6}", "\u{F6E2}", "\u{F2EE}", "\u{F46F}", "\u{F61D}", "\u{F61C}", "\u{F66B}", "\u{F411}", "\u{F30C}", "\u{F589}"],
+        "split" => ["\u{F3F5}", "\u{F2D5}", "\u{F6E2}", "\u{F6E3}", "\u{F4F6}", "\u{F670}", "\u{F6D5}", "\u{F1D6}", "\u{F6F9}", "\u{F3F5}", "\u{F56B}"],
+        "status" => ["\u{F52F}", "\u{F2D5}", "\u{F6E2}", "\u{F6E3}", "\u{F4F6}", "\u{F670}", "\u{F882}", "\u{F66B}", "\u{F6F8}", "\u{F52F}", "\u{F270}"],
+        _ => ["\u{F3F2}", "\u{F2D5}", "\u{F6E2}", "\u{F6E3}", "\u{F4F6}", "\u{F670}", "\u{F3EE}", "\u{F1D5}", "\u{F6F8}", "\u{F6D2}", "\u{F5DB}"],
+    };
+    let index = ["fps", "cpu", "gpu", "ram", "psu", "fans", "network", "latency", "drives", "app"]
+        .iter()
+        .position(|value| *value == group)
+        .unwrap_or(10);
+    set[index]
+}
+
 pub fn rgb(value: [u8; 3]) -> Color32 {
     Color32::from_rgb(value[0], value[1], value[2])
 }
@@ -193,6 +213,7 @@ pub struct Theme {
     pub mono_values: bool,
     pub glow: bool,
     pub style: String,
+    pub motion: crate::motion::Motion,
 }
 
 impl Theme {
@@ -236,12 +257,13 @@ impl Theme {
             input: Color32::from_rgb(0x05, 0x05, 0x05),
             input_border: Color32::from_rgb(0x33, 0x33, 0x33),
             tint: accent.gamma_multiply(0.16),
-            warning: Color32::from_rgb(0xff, 0xb0, 0x20),
-            critical: Color32::from_rgb(0xff, 0x4d, 0x4d),
+            warning: Color32::from_rgb(0xf7, 0xcf, 0x62),
+            critical: Color32::from_rgb(0xff, 0x6b, 0x6b),
             bold: layout.bold,
             mono_values: layout.mono_values,
             glow: !layout.disable_glow,
             style: layout.style.clone(),
+            motion: crate::motion::Motion::from_settings(&layout.animations),
         };
         if !dark {
             theme.bg = Color32::from_rgb(0xec, 0xee, 0xed);
@@ -1037,6 +1059,11 @@ pub fn icon_box(ui: &mut Ui, theme: &Theme, glyph: &str, size: f32) -> Response 
 }
 
 pub fn paint_icon_box(painter: &egui::Painter, theme: &Theme, rect: Rect, glyph: &str) {
+    paint_icon_box_animated(painter, theme, rect, glyph, (0.0, 1.0));
+}
+
+/// [paint_icon_box] with the hover focus animation (angle, scale) applied to the glyph.
+pub fn paint_icon_box_animated(painter: &egui::Painter, theme: &Theme, rect: Rect, glyph: &str, pulse: (f32, f32)) {
     painter.rect(
         rect,
         7.0,
@@ -1044,12 +1071,14 @@ pub fn paint_icon_box(painter: &egui::Painter, theme: &Theme, rect: Rect, glyph:
         Stroke::new(1.0, theme.accent.gamma_multiply(0.3)),
         StrokeKind::Inside,
     );
-    painter.text(
+    crate::motion::paint_icon(
+        painter,
         rect.center(),
-        Align2::CENTER_CENTER,
         glyph,
         Theme::fixed_icon(rect.height() * 0.5),
         theme.settings_icon,
+        pulse.0,
+        pulse.1,
     );
 }
 

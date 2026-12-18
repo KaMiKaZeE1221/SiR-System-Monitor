@@ -538,7 +538,7 @@ pub struct AnimationSettings {
 impl Default for AnimationSettings {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             settings_dropdowns: true,
             dialogs: true,
             views: true,

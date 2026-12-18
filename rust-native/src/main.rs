@@ -46,6 +46,7 @@ mod config;
 mod electron_import;
 mod history;
 mod kit;
+mod motion;
 mod overlay;
 mod ping;
 mod platform;
