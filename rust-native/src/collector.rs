@@ -21,6 +21,9 @@ pub struct CollectorConfig {
     pub enhanced: bool,
     pub interval: Duration,
     pub fan_control: Value,
+    /// Sensor ids the app is using; `None` while every sensor should stay live
+    /// (for example while Settings or Fan Control is open).
+    pub active_sensor_ids: Option<Arc<Vec<String>>>,
 }
 
 pub enum CollectorJob {
@@ -71,7 +74,11 @@ impl Collector {
                         .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
                     let started = Instant::now();
                     let message =
-                        match host.snapshot(current.enhanced, Some(current.fan_control.clone())) {
+                        match host.snapshot_for(
+                            current.enhanced,
+                            Some(current.fan_control.clone()),
+                            current.active_sensor_ids.as_deref().map(Vec::as_slice),
+                        ) {
                             Ok(snapshot) => CollectorMessage::Snapshot(snapshot, started.elapsed()),
                             Err(error) => CollectorMessage::Error(error.to_string()),
                         };

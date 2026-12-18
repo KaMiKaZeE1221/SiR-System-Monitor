@@ -1,6 +1,6 @@
 ; SiR System Monitor Native installer (NSIS 3, Unicode).
 ; Built by scripts/build-rust-native-installer.ps1, which passes:
-;   /DVERSION=2.0.2 /DVIVERSION=2.0.0.0 /DSRCDIR=<release dir> /DROOTDIR=<repo root> /DOUTFILE=<setup.exe>
+;   /DVERSION=2.0.3 /DVIVERSION=2.0.0.0 /DSRCDIR=<release dir> /DROOTDIR=<repo root> /DOUTFILE=<setup.exe>
 
 Unicode true
 ManifestDPIAware true

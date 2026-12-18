@@ -68,6 +68,18 @@ impl SensorHostManager {
         enhanced: bool,
         fan_control: Option<Value>,
     ) -> Result<Value, SensorHostError> {
+        self.snapshot_for(enhanced, fan_control, None)
+    }
+
+    /// Like [`Self::snapshot`], but tells the host which sensor ids are in use so it can
+    /// skip refreshing hardware that has none of them (it still refreshes that hardware
+    /// now and then). `None` means every sensor is in use.
+    pub fn snapshot_for(
+        &mut self,
+        enhanced: bool,
+        fan_control: Option<Value>,
+        active_sensor_ids: Option<&[String]>,
+    ) -> Result<Value, SensorHostError> {
         self.ensure_started(enhanced)?;
         let id = self.next_id();
         let fan_control = fan_control.filter(Value::is_object).unwrap_or_else(|| {
@@ -80,7 +92,8 @@ impl SensorHostManager {
         let request = json!({
             "id": id,
             "command": "snapshot",
-            "fanControl": fan_control
+            "fanControl": fan_control,
+            "activeSensorIds": active_sensor_ids
         });
         let response = self.request(id, request, SNAPSHOT_TIMEOUT)?;
         if response.ok != Some(true) {

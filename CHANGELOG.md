@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.3 - 2026-12-18
+
+- Faster sensor reads: SiR now tells the sensor host which sensors are in use (cards, overlay, graphs, alerts, fan-curve sources and controlled fans). Hardware with none of them in use, such as RAM modules or a drive you don't show, is refreshed every 30 seconds instead of every refresh. On the development PC this cut the hardware read from about 195 ms to about 155 ms. Everything stays fully live while Settings or Fan Control is open, so Sensor Selection always shows current values.
+- Sensor host diagnostics now include how long the last hardware refresh took and how many devices it skipped.
+
 ## 2.0.2 - 2026-12-18
 
 - **WAN IP** is back in the Network sensors. It looks up your public address from `api.ipify.org` in the background, every ten minutes (every minute until the first success), like the Electron build did. The network sensors are now named **WAN IP** and **LAN IP** by default.

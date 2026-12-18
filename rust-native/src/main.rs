@@ -441,6 +441,8 @@ struct NativeMonitorApp {
     catalog_settled: bool,
     started_at: Instant,
     app_usage: platform::app_usage::Sampler,
+    /// The in-use sensor list last sent to the collector.
+    active_sensor_ids: Option<Arc<Vec<String>>>,
     /// When to release idle start-up memory: a minute after launch and shortly after
     /// each move to the tray.
     trim_at: Option<Instant>,
@@ -540,6 +542,8 @@ impl NativeMonitorApp {
                 enhanced: settings.enhanced_sensors,
                 interval: Duration::from_millis(settings.refresh_interval_ms),
                 fan_control: settings.fan_control.to_host_request(),
+                // Everything stays live until the first snapshot tells us what exists.
+                active_sensor_ids: None,
             },
             move || repaint.request_repaint(),
         );
@@ -609,6 +613,7 @@ impl NativeMonitorApp {
             catalog_settled: false,
             started_at: Instant::now(),
             app_usage: platform::app_usage::Sampler::new(),
+            active_sensor_ids: None,
             trim_at: Some(Instant::now() + Duration::from_secs(60)),
             last_error: None,
             last_read: Duration::ZERO,
@@ -771,6 +776,34 @@ impl NativeMonitorApp {
         self.pinger.set_interval(interval);
     }
 
+    /// Tells the sensor host which sensors are in use, so hardware with none of them
+    /// is only refreshed now and then. Everything stays live while Settings or Fan
+    /// Control is open (Sensor Selection and curve sources show every reading).
+    fn update_active_sensors(&mut self) {
+        let all_live = self.settings.settings_open
+            || self.view == View::FanControl
+            || self.settings.show_all_sensors;
+        let wanted = if all_live {
+            None
+        } else {
+            let mut ids = std::collections::BTreeSet::new();
+            for group in self.visible_groups() {
+                for sensor in self.group_sensors(&group, false) {
+                    ids.insert(sensor.id.clone());
+                }
+            }
+            let layout = &self.settings.layout;
+            ids.extend(layout.overlay.sensors.iter().cloned());
+            ids.extend(layout.graph_sensors.iter().cloned());
+            ids.extend(layout.alerts.keys().cloned());
+            Some(Arc::new(ids.into_iter().collect::<Vec<_>>()))
+        };
+        if wanted != self.active_sensor_ids {
+            self.active_sensor_ids = wanted.clone();
+            self.collector.update(move |config| config.active_sensor_ids = wanted);
+        }
+    }
+
     fn display_name<'a>(&'a self, sensor: &'a Sensor) -> &'a str {
         self.settings
             .layout
@@ -931,6 +964,7 @@ impl NativeMonitorApp {
         }
         if received {
             self.add_app_sensors();
+            self.update_active_sensors();
             for sensor in &self.snapshot.sensors {
                 if let Some(number) = sensor.numeric() {
                     self.history.record(&sensor.id, number);

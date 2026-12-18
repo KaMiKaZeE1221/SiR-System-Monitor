@@ -598,6 +598,8 @@ namespace SiR.SensorHost
             diagnostics["enhancedPeripheralInitializing"] = _enhancedPeripheralInitializing;
             diagnostics["standardSensorCount"] = standardCount;
             diagnostics["enhancedSensorCount"] = enhancedCount;
+            diagnostics["hardwareRefreshMs"] = Math.Round(_lastHardwareRefreshMs, 1);
+            diagnostics["hardwareSkipped"] = _lastHardwareSkipped;
             diagnostics["workingSetBytes"] = Process.GetCurrentProcess().WorkingSet64;
             diagnostics["directPsuDeviceIdsSupported"] = HardwareDeviceCatalog.DirectPsuDeviceIdCount;
             diagnostics["directPsuProtocolsSupported"] = HardwareDeviceCatalog.DirectPsuProtocolCount;
@@ -657,6 +659,92 @@ namespace SiR.SensorHost
             {
                 Interlocked.Exchange(ref _snapshotReadInProgress, 0);
             }
+        }
+
+        // Sensor ids the app is using (null = all). Hardware with none of them, or of
+        // the fan channels' sources and controls, is only refreshed every IdleHardwareRefresh.
+        private HashSet<string> _activeSensorIds;
+        private readonly object _activeSensorSync = new object();
+        private readonly Dictionary<IHardware, DateTime> _hardwareLastUpdate = new Dictionary<IHardware, DateTime>();
+        private static readonly TimeSpan IdleHardwareRefresh = TimeSpan.FromSeconds(30);
+        private int _lastHardwareSkipped;
+        private double _lastHardwareRefreshMs;
+
+        public void UpdateActiveSensorIds(IEnumerable<string> ids)
+        {
+            lock (_activeSensorSync)
+                _activeSensorIds = ids == null ? null : new HashSet<string>(ids, StringComparer.OrdinalIgnoreCase);
+        }
+
+        private HashSet<string> CurrentWantedSensorIds()
+        {
+            HashSet<string> wanted;
+            lock (_activeSensorSync)
+            {
+                if (_activeSensorIds == null) return null;
+                wanted = new HashSet<string>(_activeSensorIds, StringComparer.OrdinalIgnoreCase);
+            }
+            lock (_fanControlSync)
+            {
+                if (_fanControlConfiguration != null && _fanControlConfiguration.channels != null)
+                {
+                    foreach (FanControlChannelConfiguration channel in _fanControlConfiguration.channels)
+                    {
+                        if (channel == null) continue;
+                        if (!String.IsNullOrWhiteSpace(channel.controlId)) wanted.Add(channel.controlId.Trim());
+                        if (!String.IsNullOrWhiteSpace(channel.primarySensorId)) wanted.Add(channel.primarySensorId.Trim());
+                        if (!String.IsNullOrWhiteSpace(channel.secondarySensorId)) wanted.Add(channel.secondarySensorId.Trim());
+                    }
+                }
+                foreach (string claimed in _claimedFanControlIds)
+                    wanted.Add(claimed);
+            }
+            return wanted;
+        }
+
+        private void UpdateComputerSelectively(Computer computer, HashSet<string> wanted)
+        {
+            if (wanted == null)
+            {
+                computer.Accept(_updateVisitor);
+                return;
+            }
+            DateTime now = DateTime.UtcNow;
+            foreach (IHardware hardware in computer.Hardware)
+                UpdateHardwareSelectively(hardware, wanted, now);
+        }
+
+        private void UpdateHardwareSelectively(IHardware hardware, HashSet<string> wanted, DateTime now)
+        {
+            DateTime last;
+            bool due = !_hardwareLastUpdate.TryGetValue(hardware, out last) || now - last >= IdleHardwareRefresh;
+            // CPU hardware feeds derived readings (overall clock, bus clock), so it always refreshes.
+            if (due || hardware.HardwareType == HardwareType.Cpu || HardwareTreeHasWantedSensor(hardware, wanted))
+            {
+                hardware.Update();
+                _hardwareLastUpdate[hardware] = now;
+            }
+            else
+            {
+                _lastHardwareSkipped++;
+            }
+            foreach (IHardware subHardware in hardware.SubHardware)
+                UpdateHardwareSelectively(subHardware, wanted, now);
+        }
+
+        private static bool HardwareTreeHasWantedSensor(IHardware hardware, HashSet<string> wanted)
+        {
+            foreach (ISensor sensor in hardware.Sensors)
+            {
+                if (wanted.Contains(SensorId(sensor)) || wanted.Contains(sensor.Identifier.ToString()))
+                    return true;
+            }
+            foreach (IHardware subHardware in hardware.SubHardware)
+            {
+                if (HardwareTreeHasWantedSensor(subHardware, wanted))
+                    return true;
+            }
+            return false;
         }
 
         public void UpdateFanControlConfiguration(FanControlConfiguration configuration)
@@ -1144,6 +1232,9 @@ namespace SiR.SensorHost
                     return 0;
 
                 int before = sensors.Count;
+                HashSet<string> wanted = CurrentWantedSensorIds();
+                _lastHardwareSkipped = 0;
+                Stopwatch refreshTimer = Stopwatch.StartNew();
                 foreach (Computer computer in computers)
                 {
                     string hardwareSummary = "enhanced hardware";
@@ -1158,7 +1249,7 @@ namespace SiR.SensorHost
                     Console.Error.WriteLine("[sensor-host] refresh begin: " + hardwareSummary);
                     try
                     {
-                        computer.Accept(_updateVisitor);
+                        UpdateComputerSelectively(computer, wanted);
                     }
                     catch (Exception error)
                     {
@@ -1170,6 +1261,7 @@ namespace SiR.SensorHost
                     }
                 }
 
+                _lastHardwareRefreshMs = refreshTimer.Elapsed.TotalMilliseconds;
                 Dictionary<string, ISensor> sensorMap = BuildEnhancedSensorMap(computers);
                 lock (_fanControlSync)
                 {
@@ -2269,6 +2361,14 @@ namespace SiR.SensorHost
                             string fanControlJson = Json.Serialize(request["fanControl"]);
                             FanControlConfiguration fanControl = Json.Deserialize<FanControlConfiguration>(fanControlJson);
                             collector.UpdateFanControlConfiguration(fanControl);
+                        }
+
+                        if (request.ContainsKey("activeSensorIds"))
+                        {
+                            System.Collections.IEnumerable active = request["activeSensorIds"] as System.Collections.IEnumerable;
+                            collector.UpdateActiveSensorIds(active == null || active is string
+                                ? null
+                                : active.Cast<object>().Where(value => value != null).Select(value => Convert.ToString(value)));
                         }
 
                         Snapshot snapshot = collector.ReadSnapshot();
