@@ -237,6 +237,17 @@ impl NativeMonitorApp {
                 {
                     OVERLAY_FRAME_REMOVED.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
+                // Fullscreen games put themselves above "always on top" windows when they
+                // take focus; moving the overlay used to be the only way to bring it back.
+                // Re-assert its place every second instead.
+                thread_local! {
+                    static LAST_RAISE: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+                }
+                if LAST_RAISE.get().is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
+                    LAST_RAISE.set(Some(Instant::now()));
+                    platform::keep_window_on_top("SiR Overlay");
+                }
+                viewport_ctx.request_repaint_after(Duration::from_secs(1));
                 let content = paint_overlay(ui, &overlay, &rows, max_width);
                 // Electron keeps at least 60 px of height. The width is rounded up to 24 px
                 // steps and only shrinks after the content has stayed smaller for two seconds,

@@ -761,6 +761,7 @@ fn default_behavior() -> Value {
         "startupDelaySeconds": 0,
         "disableGpuAcceleration": false,
         "enableFileLogging": false,
+        "enableAdvancedLogging": false,
         "enableDiscordRichPresence": true
     })
 }

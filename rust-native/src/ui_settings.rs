@@ -3186,6 +3186,19 @@ impl NativeMonitorApp {
         if kit::switch_row(ui, theme, "Enable readable file logging", &mut logging) {
             self.set_behavior("enableFileLogging", Value::Bool(logging));
         }
+        let mut advanced = self.behavior_flag("enableAdvancedLogging");
+        ui.add_enabled_ui(logging, |ui| {
+            if kit::switch_row(ui, theme, "Advanced logging", &mut advanced) {
+                self.set_behavior("enableAdvancedLogging", Value::Bool(advanced));
+            }
+        });
+        note_gap(ui);
+        kit::note(
+            ui,
+            theme,
+            "Advanced logging adds DEBUG entries on top of the standard log: a performance line every 30 seconds (sensor read time, hardware refresh time, devices skipped, sensors in use, SiR CPU and memory), sensors that appear or disappear, every FPS capture switch with its method, memory releases, and window and tray changes. It makes the log grow faster; turn it off when you're done troubleshooting.",
+        );
+        note_gap(ui);
         let (open, clear) = kit::button_pair(
             ui,
             theme,

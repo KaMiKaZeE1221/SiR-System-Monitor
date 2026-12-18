@@ -128,10 +128,15 @@ pub fn remove_window_frame(title: &str) -> bool {
         UI::Controls::MARGINS,
         UI::Shell::{DefSubclassProc, SetWindowSubclass},
         UI::WindowsAndMessaging::{
-            EnumWindows, GetWindowTextW, GetWindowThreadProcessId, SWP_FRAMECHANGED,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WM_NCCALCSIZE,
+            EnumWindows, GWL_STYLE, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
+            STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+            SetWindowLongPtrW, SetWindowPos, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCPAINT,
+            WM_STYLECHANGING, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
+            WS_THICKFRAME,
         },
     };
+    const FRAME_STYLES: u32 =
+        WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME;
     struct Search {
         title: Vec<u16>,
         found: HWND,
@@ -144,8 +149,19 @@ pub fn remove_window_frame(title: &str) -> bool {
         _: usize,
         _: usize,
     ) -> LRESULT {
-        if message == WM_NCCALCSIZE && wparam != 0 {
-            return 0;
+        match message {
+            WM_NCCALCSIZE if wparam != 0 => return 0,
+            // With DWM frame rendering off, Windows paints a classic title bar (minimize,
+            // maximize, close) straight over the window when it is activated, dragged or
+            // retitled. The overlay has no frame, so none of that may be painted.
+            WM_NCPAINT => return 0,
+            WM_NCACTIVATE => return 1,
+            WM_STYLECHANGING if wparam as i32 == GWL_STYLE => {
+                // winit re-applies its caption styles on some changes; keep them off.
+                let change = unsafe { &mut *(lparam as *mut STYLESTRUCT) };
+                change.styleNew &= !FRAME_STYLES;
+            }
+            _ => {}
         }
         unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
     }
@@ -207,6 +223,8 @@ pub fn remove_window_frame(title: &str) -> bool {
         // winit keeps a 1 px strip at the top of borderless windows for its drop-shadow
         // hack, which shows as a grey line. Make the whole window client area instead.
         SetWindowSubclass(search.found, Some(full_client_area), 0x5152, 0);
+        let style = GetWindowLongPtrW(search.found, GWL_STYLE);
+        SetWindowLongPtrW(search.found, GWL_STYLE, style & !(FRAME_STYLES as isize));
         SetWindowPos(
             search.found,
             std::ptr::null_mut(),
@@ -222,6 +240,87 @@ pub fn remove_window_frame(title: &str) -> bool {
 
 #[cfg(not(windows))]
 pub fn remove_window_frame(_title: &str) -> bool {
+    true
+}
+
+/// Puts this process's window titled `title` back at the top of the topmost band
+/// without activating it. Fullscreen (borderless or flip-model) games often make
+/// themselves topmost when they take focus, which pushes an "always on top" overlay
+/// behind them until it is moved; calling this regularly keeps the overlay in front.
+/// Exclusive fullscreen still hides every window, including this one.
+#[cfg(windows)]
+pub fn keep_window_on_top(title: &str) -> bool {
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM},
+        UI::WindowsAndMessaging::{
+            EnumWindows, GetWindowTextW, GetWindowThreadProcessId, HWND_TOPMOST, IsWindow,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos,
+        },
+    };
+    static CACHED: AtomicIsize = AtomicIsize::new(0);
+    struct Search {
+        title: Vec<u16>,
+        found: HWND,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> i32 {
+        let search = unsafe { &mut *(data as *mut Search) };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid != std::process::id() {
+            return 1;
+        }
+        let mut buffer = [0u16; 128];
+        let length = unsafe { GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) }
+            .max(0) as usize;
+        if buffer[..length] == search.title[..] {
+            search.found = hwnd;
+            return 0;
+        }
+        1
+    }
+    // Never touch the z-order while a game holds exclusive (Direct3D) fullscreen:
+    // putting any window above it makes Windows drop the game out of fullscreen, which
+    // minimizes it. No ordinary window can show over exclusive fullscreen anyway.
+    {
+        use windows_sys::Win32::UI::Shell::{
+            QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
+        };
+        let mut state = 0;
+        if unsafe { SHQueryUserNotificationState(&mut state) } == 0
+            && state == QUNS_RUNNING_D3D_FULL_SCREEN
+        {
+            return false;
+        }
+    }
+    let mut hwnd = CACHED.load(Ordering::Relaxed) as HWND;
+    if hwnd.is_null() || unsafe { IsWindow(hwnd) } == 0 {
+        let mut search = Search {
+            title: title.encode_utf16().collect(),
+            found: std::ptr::null_mut(),
+        };
+        unsafe { EnumWindows(Some(visit), &mut search as *mut Search as LPARAM) };
+        hwnd = search.found;
+        CACHED.store(hwnd as isize, Ordering::Relaxed);
+        if hwnd.is_null() {
+            return false;
+        }
+    }
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        ) != 0
+    }
+}
+
+#[cfg(not(windows))]
+pub fn keep_window_on_top(_title: &str) -> bool {
     true
 }
 

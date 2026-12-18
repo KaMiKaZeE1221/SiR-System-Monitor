@@ -52,8 +52,113 @@ impl NativeMonitorApp {
         self.bridge.write_system_log(level, source, &message);
     }
 
+    /// Writes a DEBUG entry when advanced logging is on (once per change of `key`).
+    pub(crate) fn log_advanced(&mut self, key: &str, source: &str, message: &str) {
+        if self.behavior_flag("enableAdvancedLogging") {
+            self.log_activity("DEBUG", source, &format!("advanced-{key}"), message, None);
+        }
+    }
+
+    /// Advanced logging, called for every sensor snapshot.
+    fn log_advanced_state(&mut self, diagnostics: &Value, read: Duration) {
+        if !self.behavior_flag("enableAdvancedLogging") {
+            self.logged_sensor_ids = None;
+            return;
+        }
+        let number = |key: &str| diagnostics.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+        let text = |key: &str| {
+            diagnostics
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_owned()
+        };
+        let app = |id: &str| {
+            self.snapshot
+                .sensor(id)
+                .and_then(|sensor| sensor.numeric())
+                .unwrap_or(0.0)
+        };
+        let in_use = match &self.active_sensor_ids {
+            Some(ids) => format!("{} sensors in use", ids.len()),
+            None => "all sensors live".to_owned(),
+        };
+        let message = format!(
+            "Performance: sensor read {} ms, hardware refresh {:.1} ms, {} devices skipped, {in_use}; SiR CPU {:.2}%, memory {:.1} MB across {} processes; {} sensors.",
+            read.as_millis(),
+            number("hardwareRefreshMs"),
+            number("hardwareSkipped") as u64,
+            app("app_cpu_usage"),
+            app("app_memory_usage"),
+            app("app_process_count") as u64,
+            self.snapshot.sensors.len(),
+        );
+        self.log_activity(
+            "DEBUG",
+            "Performance",
+            "advanced-performance",
+            &message,
+            Some(Duration::from_secs(30)),
+        );
+
+        let fps = if diagnostics.get("nativeFpsPaused").and_then(Value::as_bool) == Some(true) {
+            "paused".to_owned()
+        } else {
+            let application = text("nativeFpsApplication");
+            format!(
+                "{}; method {}; {} frames captured",
+                if application.is_empty() {
+                    "no game".to_owned()
+                } else {
+                    application
+                },
+                text("nativeFpsCaptureMethod"),
+                number("nativeFpsCapturedFrameCount") as u64,
+            )
+        };
+        // Only the state and method are compared, so the frame count doesn't log every refresh.
+        let key_state = fps.rsplit_once(';').map_or(fps.as_str(), |(head, _)| head).to_owned();
+        if self
+            .activity_log
+            .get("advanced-fps")
+            .is_none_or(|(previous, _)| !previous.contains(&key_state))
+        {
+            self.activity_log.remove("advanced-fps");
+            self.log_activity("DEBUG", "FPS", "advanced-fps", &format!("PresentMon: {fps}."), None);
+        }
+
+        let current = self
+            .snapshot
+            .sensors
+            .iter()
+            .map(|sensor| sensor.id.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        if let Some(previous) = &self.logged_sensor_ids {
+            let added = current.difference(previous).cloned().collect::<Vec<_>>();
+            let removed = previous.difference(&current).cloned().collect::<Vec<_>>();
+            let list = |ids: &[String]| {
+                let mut text = ids.iter().take(20).cloned().collect::<Vec<_>>().join(", ");
+                if ids.len() > 20 {
+                    text.push_str(&format!(" and {} more", ids.len() - 20));
+                }
+                text
+            };
+            if !added.is_empty() {
+                let message = format!("{} sensors appeared: {}.", added.len(), list(&added));
+                self.bridge.write_system_log("DEBUG", "Sensors", &message);
+            }
+            if !removed.is_empty() {
+                let message = format!("{} sensors disappeared: {}.", removed.len(), list(&removed));
+                self.bridge.write_system_log("DEBUG", "Sensors", &message);
+            }
+        }
+        self.logged_sensor_ids = Some(current);
+    }
+
     /// Called for every sensor snapshot.
     pub(crate) fn log_runtime_state(&mut self, diagnostics: &Value, read: Duration) {
+        self.log_advanced_state(diagnostics, read);
         let flag = |key: &str| diagnostics.get(key).and_then(Value::as_bool) == Some(true);
         let number = |key: &str| diagnostics.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         let text = |key: &str| {

@@ -443,6 +443,8 @@ struct NativeMonitorApp {
     app_usage: platform::app_usage::Sampler,
     /// The in-use sensor list last sent to the collector.
     active_sensor_ids: Option<Arc<Vec<String>>>,
+    /// Sensor ids seen in the last snapshot, for advanced logging of added/removed sensors.
+    logged_sensor_ids: Option<std::collections::BTreeSet<String>>,
     /// When to release idle start-up memory: a minute after launch and shortly after
     /// each move to the tray.
     trim_at: Option<Instant>,
@@ -614,6 +616,7 @@ impl NativeMonitorApp {
             started_at: Instant::now(),
             app_usage: platform::app_usage::Sampler::new(),
             active_sensor_ids: None,
+            logged_sensor_ids: None,
             trim_at: Some(Instant::now() + Duration::from_secs(60)),
             last_error: None,
             last_read: Duration::ZERO,
@@ -1110,6 +1113,7 @@ impl NativeMonitorApp {
 
     fn show_window(&mut self, ctx: &egui::Context) {
         self.window_hidden = false;
+        self.log_advanced("window-state", "Window", "Main window shown.");
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -1158,6 +1162,7 @@ impl NativeMonitorApp {
 
     fn hide_window(&mut self, ctx: &egui::Context) {
         self.window_hidden = true;
+        self.log_advanced("window-state", "Window", "Main window hidden to the tray.");
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         self.trim_at = Some(Instant::now() + Duration::from_secs(3));
         ctx.request_repaint_after(Duration::from_secs(3));
@@ -1566,6 +1571,21 @@ impl eframe::App for NativeMonitorApp {
             let now = Instant::now();
             if now >= at {
                 self.trim_at = None;
+                if self.behavior_flag("enableAdvancedLogging") {
+                    let before = self
+                        .snapshot
+                        .sensor("app_memory_usage")
+                        .and_then(Sensor::numeric)
+                        .unwrap_or(0.0);
+                    self.log_activity(
+                        "DEBUG",
+                        "Performance",
+                        "memory-trim",
+                        &format!("Releasing unused memory; SiR memory before: {before:.1} MB."),
+                        None,
+                    );
+                    self.activity_log.remove("memory-trim");
+                }
                 thread::spawn(platform::app_usage::trim_tree);
             } else {
                 ctx.request_repaint_after(at - now);
@@ -2012,3 +2032,4 @@ mod tests {
         assert!(web_page_html().contains("/api/monitor"));
     }
 }
+

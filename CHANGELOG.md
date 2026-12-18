@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.5 - 2026-12-18
+
+- **Overlay stays on top of fullscreen games.** Borderless and flip-model fullscreen games push "always on top" windows behind themselves when they take focus, so the overlay disappeared until it was dragged. It now puts itself back on top every second without taking focus. It leaves games in exclusive fullscreen alone, because raising any window over them makes Windows minimize the game; no ordinary window can show over exclusive fullscreen, so use borderless or windowed fullscreen in the game to see the overlay.
+- New **Advanced logging** switch under Recovery & Logging. It adds DEBUG entries to the readable log: a performance line every 30 seconds (sensor read time, hardware refresh time, devices skipped, sensors in use, SiR CPU and memory), sensors that appear or disappear, every FPS capture change with its method, memory releases, and window and tray changes.
+- **No more Windows title bar on the overlay.** Windows could paint its own title bar (minimize, maximize, close) over the overlay while it was dragged or when focus changed, and it flickered on its own. The overlay window no longer has any title-bar styles, and Windows is no longer allowed to paint one.
+
 ## 2.0.4 - 2026-12-18
 
 - PresentMon now only runs while an FPS or frame time sensor is in use (on a card, the overlay, a graph or an alert). Otherwise it is stopped completely, so it no longer searches for games or captures frames you are not looking at. It starts again as soon as you show an FPS sensor, and it runs while Settings is open so Sensor Selection still lists live values.
