@@ -626,6 +626,7 @@ namespace SiR.SensorHost
             diagnostics["unavailableCpuPowerDomains"] = _unavailableCpuPowerDomains.OrderBy(name => name).ToArray();
             diagnostics["nativeFpsAvailable"] = _presentMonFps.IsAvailable;
             diagnostics["nativeFpsRunning"] = _presentMonFps.IsRunning;
+            diagnostics["nativeFpsPaused"] = _presentMonFps.IsPaused;
             diagnostics["nativeFpsApplication"] = presentMonSnapshot == null ? "" : presentMonSnapshot.Application;
             diagnostics["nativeFpsProcessId"] = presentMonSnapshot == null ? 0 : presentMonSnapshot.ProcessId;
             diagnostics["nativeFpsGpuVendor"] = _presentMonFps.GpuVendor;
@@ -1936,7 +1937,15 @@ namespace SiR.SensorHost
         {
             if (!_presentMonFps.IsAvailable) return null;
 
-            PresentMonFpsSnapshot snapshot = _presentMonFps.ReadSnapshot();
+            // With no FPS or frame-time sensor in use, PresentMon is stopped instead of
+            // searching for a game; the sensors still appear (at 0) for Sensor Selection.
+            HashSet<string> wanted = CurrentWantedSensorIds();
+            bool fpsWanted = wanted == null || wanted.Any(id => id.StartsWith("builtin_presentmon_", StringComparison.OrdinalIgnoreCase));
+            PresentMonFpsSnapshot snapshot = null;
+            if (fpsWanted)
+                snapshot = _presentMonFps.ReadSnapshot();
+            else
+                _presentMonFps.Pause();
             double fps = snapshot == null ? 0 : snapshot.FramesPerSecond;
             double frameTime = snapshot == null ? 0 : snapshot.FrameTimeMilliseconds;
             double frameGenerationFps = snapshot == null || !snapshot.FrameGenerationActive

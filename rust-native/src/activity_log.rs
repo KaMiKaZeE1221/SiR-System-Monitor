@@ -147,6 +147,8 @@ impl NativeMonitorApp {
             let application = text("nativeFpsApplication");
             let state = if !error.is_empty() {
                 format!("error: {error}")
+            } else if flag("nativeFpsPaused") {
+                "paused; no FPS or frame time sensor is in use".to_owned()
             } else if !application.is_empty() {
                 format!(
                     "capturing {application} (PID {})",
@@ -159,7 +161,9 @@ impl NativeMonitorApp {
             } else {
                 "unavailable".to_owned()
             };
-            let method = [text("nativeFpsGpuVendor"), text("nativeFpsCaptureMethod")]
+            // The capture method is left out: it switches every 30 s while frame generation
+            // is probed, which would log the same state over and over.
+            let method = [text("nativeFpsGpuVendor")]
                 .into_iter()
                 .filter(|value| !value.is_empty())
                 .collect::<Vec<_>>();

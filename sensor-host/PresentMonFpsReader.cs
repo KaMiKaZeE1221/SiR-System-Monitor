@@ -116,6 +116,7 @@ namespace SiR.SensorHost
         private PresentMonFpsSnapshot _lastSnapshot;
         private System.Threading.Thread _flushThread;
         private bool _captureRestarting;
+        private bool _paused;
         private readonly Dictionary<int, GameCheck> _gameChecks = new Dictionary<int, GameCheck>();
         private static readonly string[] GameLibraryFolders =
         {
@@ -246,6 +247,7 @@ namespace SiR.SensorHost
 
         public PresentMonFpsSnapshot ReadSnapshot()
         {
+            lock (_sync) _paused = false;
             EnsureStarted();
 
             lock (_sync)
@@ -964,6 +966,51 @@ namespace SiR.SensorHost
             catch
             {
                 return 0;
+            }
+        }
+
+        /// <summary>True while capture is stopped because no FPS sensor is in use.</summary>
+        public bool IsPaused
+        {
+            get { lock (_sync) return _paused; }
+        }
+
+        /// <summary>
+        /// Stops PresentMon (and its search for a game) until the next ReadSnapshot, which
+        /// starts it again. Used while no FPS or frame-time sensor is in use.
+        /// </summary>
+        public void Pause()
+        {
+            Process process;
+            lock (_sync)
+            {
+                if (_disposed || _paused) return;
+                _paused = true;
+                process = _process;
+                _process = null;
+                _columns = null;
+                _processes.Clear();
+                _gameChecks.Clear();
+                _lastSnapshot = null;
+                _frameGenerationProbeMode = false;
+                _captureModeStartedUtc = DateTime.MinValue;
+                _lastFrameArrivalUtc = DateTime.MinValue;
+                _nextStartAttemptUtc = DateTime.MinValue;
+                _nextFrameGenerationProbeUtc = DateTime.MinValue;
+                ClearFrameGenerationStateLocked();
+            }
+            if (process != null)
+            {
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        StopTraceSession(_sessionName);
+                        if (!process.WaitForExit(1500)) process.Kill();
+                    }
+                }
+                catch { }
+                try { process.Dispose(); } catch { }
             }
         }
 

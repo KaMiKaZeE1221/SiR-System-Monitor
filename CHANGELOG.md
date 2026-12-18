@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.4 - 2026-12-18
+
+- PresentMon now only runs while an FPS or frame time sensor is in use (on a card, the overlay, a graph or an alert). Otherwise it is stopped completely, so it no longer searches for games or captures frames you are not looking at. It starts again as soon as you show an FPS sensor, and it runs while Settings is open so Sensor Selection still lists live values.
+- The activity log no longer repeats the FPS state every time capture switches between the v1 and v2 methods. That switch is the 30-second frame-generation check.
+
 ## 2.0.3 - 2026-12-18
 
 - Faster sensor reads: SiR now tells the sensor host which sensors are in use (cards, overlay, graphs, alerts, fan-curve sources and controlled fans). Hardware with none of them in use, such as RAM modules or a drive you don't show, is refreshed every 30 seconds instead of every refresh. On the development PC this cut the hardware read from about 195 ms to about 155 ms. Everything stays fully live while Settings or Fan Control is open, so Sensor Selection always shows current values.
