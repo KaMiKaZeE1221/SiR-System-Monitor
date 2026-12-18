@@ -68,12 +68,6 @@ const SECTIONS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "Appearance",
-        "Animations",
-        icon::STARS,
-        "motion transitions speed intensity dropdowns dialogs icons",
-    ),
-    (
-        "Appearance",
         "On-Screen Overlay",
         icon::PC_DISPLAY_HORIZONTAL,
         "osd hotkey position opacity game display font spacing unit scale line limits category order colors",
@@ -657,7 +651,6 @@ impl NativeMonitorApp {
             "Color Theme" => self.section_color_theme(ui, theme),
             "Layout" => self.section_layout(ui, theme),
             "Font Settings" => self.section_fonts(ui, theme),
-            "Animations" => self.section_animations(ui, theme),
             "On-Screen Overlay" => self.section_overlay(ui, theme),
             "Temperature Unit" => {
                 let options = strings(&[("C", "Celsius (°C)"), ("F", "Fahrenheit (°F)")]);
@@ -1013,85 +1006,6 @@ impl NativeMonitorApp {
             &mut layout.mono_values,
         );
         changed |= kit::switch_row(ui, theme, "Disable glow effects", &mut layout.disable_glow);
-        if changed {
-            self.mark_dirty();
-        }
-    }
-
-    fn section_animations(&mut self, ui: &mut Ui, theme: &Theme) {
-        let animations = &mut self.settings.layout.animations;
-        let mut changed = kit::switch_row_styled(
-            ui,
-            theme,
-            "Enable interface animations",
-            &mut animations.enabled,
-            true,
-            CardStyle::Highlight,
-        );
-        let enabled = animations.enabled;
-        let mut items: [(&str, &mut bool); 5] = [
-            ("Settings dropdowns", &mut animations.settings_dropdowns),
-            ("Menus & dialogs", &mut animations.dialogs),
-            ("Dashboard & Summary", &mut animations.views),
-            ("Sensor card icons", &mut animations.sensor_icons),
-            ("Settings icons", &mut animations.settings_icons),
-        ];
-        // `#animationFeatureControls` has no `visibility-options` class, so it is a plain stack.
-        changed |= kit::switch_grid(ui, theme, f32::MAX, &mut items, enabled).is_some();
-        let speeds = strings(&[
-            ("calm", "Calm"),
-            ("standard", "Standard"),
-            ("lively", "Lively"),
-        ]);
-        let intensities = strings(&[
-            ("gentle", "Gentle"),
-            ("balanced", "Balanced"),
-            ("expressive", "Expressive"),
-        ]);
-        let mut speed = animations.speed.clone();
-        let mut intensity = animations.intensity.clone();
-        let (a, b) = kit::two_columns(
-            ui,
-            8.0,
-            |ui, width| {
-                ui.spacing_mut().item_spacing.y = 6.0;
-                ui.set_opacity(if enabled { 1.0 } else { 0.48 });
-                kit::caption(ui, theme, "Animation speed");
-                kit::select_enabled(
-                    ui,
-                    theme,
-                    "animation-speed",
-                    width,
-                    &speeds,
-                    &mut speed,
-                    enabled,
-                )
-            },
-            |ui, width| {
-                ui.spacing_mut().item_spacing.y = 6.0;
-                ui.set_opacity(if enabled { 1.0 } else { 0.48 });
-                kit::caption(ui, theme, "Motion intensity");
-                kit::select_enabled(
-                    ui,
-                    theme,
-                    "animation-intensity",
-                    width,
-                    &intensities,
-                    &mut intensity,
-                    enabled,
-                )
-            },
-        );
-        changed |= a || b;
-        let animations = &mut self.settings.layout.animations;
-        animations.speed = speed;
-        animations.intensity = intensity;
-        note_gap(ui);
-        kit::note(
-            ui,
-            theme,
-            "These lightweight effects are saved with profiles and mirrored to the Web Monitor where the matching interface is available.",
-        );
         if changed {
             self.mark_dirty();
         }
@@ -1918,71 +1832,14 @@ impl NativeMonitorApp {
             Some(_) => self.notify("RTSS, AIDA64 and HWiNFO shared-memory sources are not part of the native build yet."),
             None => {}
         }
-        let detected = self
-            .snapshot
-            .sensors
-            .iter()
-            .filter(|sensor| sensor.group != "latency" && sensor.group != "app")
-            .count();
-        let enhanced_count = self
-            .snapshot
-            .sensors
-            .iter()
-            .filter(|sensor| sensor.id.starts_with("lhm_") || sensor.id.starts_with("enhanced_"))
-            .count();
-        let built_in_text = if detected == 0 {
-            "Built-in collector starts with monitoring.".to_owned()
-        } else if self.settings.enhanced_sensors
-            && !self.snapshot.enhanced_ready
-            && enhanced_count == 0
-        {
-            format!(
-                "Built-in collector active: {detected} standard sensors. Enhanced sensors are starting..."
-            )
-        } else if self.settings.enhanced_sensors {
-            format!(
-                "Built-in collector active: {} standard + {} enhanced sensors.",
-                detected - enhanced_count,
-                enhanced_count
-            )
-        } else {
-            format!("Built-in collector active: {detected} standard sensors.")
-        };
-        note_gap(ui);
-        kit::note(ui, theme, &built_in_text);
-        let fps_text = if self
-            .snapshot
-            .sensors
-            .iter()
-            .any(|sensor| sensor.group == "fps")
-        {
-            "FPS capture ready (PresentMon); focus a running game to begin reading frames. Administrator mode improves process detection."
-        } else {
-            "FPS collector starts with Built-in Sensors."
-        };
-        note_gap(ui);
-        kit::note(ui, theme, fps_text);
+        // Collector, FPS and driver status lines are no longer shown; the driver
+        // button still appears when PawnIO is missing or out of date.
         let installed = self.hardware_access["installed"].as_bool().unwrap_or(false);
-        let version = self.hardware_access["version"]
-            .as_str()
-            .unwrap_or("")
-            .to_owned();
         let update_available = self.hardware_access["updateAvailable"]
             .as_bool()
             .unwrap_or(false);
-        let driver_text = if !installed {
-            "Low-level hardware access driver: Not ready. Intel CPU package power and some protected motherboard readings may be unavailable.".to_owned()
-        } else if update_available {
-            format!(
-                "Low-level hardware access driver: Installed ({version}); bundled version {} is available.",
-                bridge::BUNDLED_PAWNIO_VERSION
-            )
-        } else {
-            format!("Low-level hardware access driver: Ready ({version}).")
-        };
-        note_gap(ui);
-        kit::note(ui, theme, &driver_text);
         if !installed || update_available {
+            note_gap(ui);
             let label = if installed {
                 "Update Hardware Access Driver"
             } else {
@@ -2604,6 +2461,24 @@ impl NativeMonitorApp {
             "Create per-sensor threshold alerts with cooldown and severity.",
         );
         note_gap(ui);
+        let mut all_on = !self.settings.layout.alerts_disabled;
+        if kit::switch_row_styled(
+            ui,
+            theme,
+            "Enable all sensor alerts",
+            &mut all_on,
+            true,
+            CardStyle::Highlight,
+        ) {
+            self.settings.layout.alerts_disabled = !all_on;
+            self.mark_dirty();
+            self.notify(if all_on {
+                "Sensor alerts enabled."
+            } else {
+                "All sensor alerts disabled. Your rules are kept."
+            });
+        }
+        note_gap(ui);
         kit::note(ui, theme, "Sensor");
         let mut options = vec![(String::new(), "Select sensor...".to_owned())];
         for (group, _) in VISIBLE_GROUPS {
@@ -2619,7 +2494,7 @@ impl NativeMonitorApp {
                     .is_some_and(|rule| rule.enabled);
                 let label = format!(
                     "{}{}: {}",
-                    if enabled { "✅ " } else { "" },
+                    if enabled { kit::TICK_PREFIX } else { "" },
                     overlay_group_name(group),
                     self.display_name(sensor)
                 );
@@ -2643,12 +2518,27 @@ impl NativeMonitorApp {
                 .copied()
                 .unwrap_or_default();
         }
-        kit::switch_row(
+        // The enable switch applies straight away; the other fields still use Save.
+        if kit::switch_row(
             ui,
             theme,
             "Enable alert for selected sensor",
             &mut self.alert_draft.enabled,
-        );
+        ) {
+            if self.alert_sensor.is_empty() {
+                self.notify_error("Select a sensor first.");
+            } else {
+                let enabled = self.alert_draft.enabled;
+                let alerts = &mut self.settings.layout.alerts;
+                if let Some(rule) = alerts.get_mut(&self.alert_sensor) {
+                    rule.enabled = enabled;
+                } else if enabled {
+                    alerts.insert(self.alert_sensor.clone(), self.alert_draft);
+                }
+                self.mark_dirty();
+                self.notify(if enabled { "Alert enabled." } else { "Alert disabled." });
+            }
+        }
         note_gap(ui);
         kit::note(ui, theme, "Condition and Threshold");
         let conditions = AlertCondition::ALL

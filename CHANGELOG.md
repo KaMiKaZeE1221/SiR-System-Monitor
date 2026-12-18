@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.6 - 2026-12-19
+
+- **Card grid snapping is back.** Resizing a card now snaps to a fine 8 px grid, whether cards are locked together or not, so cards line up exactly and can still be sized precisely. Card positions land on the same grid. The Web Monitor page uses the same 8 px grid for its Custom layout (it was 36 columns wide before), so the app and the page behave the same.
+- **Web Monitor card icons no longer animate on their own.** They used to take turns animating as if the mouse were over them; now an icon only animates while you hover its card.
+- **Sensor Alerts:** each sensor with an enabled alert now has a green tick in the sensor list. **Enable alert for selected sensor** applies immediately (no Save needed); Save is still used for the condition, threshold, cooldown and severity. New **Enable all sensor alerts** switch turns every alert off at once and keeps your rules.
+- **Fan Control Guide:** opening Fan Control shows an in-depth setup walkthrough in the same style as the Setup Guide, with a **Don't show this again** box. The header's guide button reopens it while Fan Control is open.
+- Removed the **Appearance → Animations** settings: none of its switches had any effect in the native app.
+- The collector, FPS capture and hardware-driver status lines under Sensor Sources are no longer shown. The driver install/update button still appears when PawnIO is missing or out of date.
+
 ## 2.0.5 - 2026-12-18
 
 - **Overlay stays on top of fullscreen games.** Borderless and flip-model fullscreen games push "always on top" windows behind themselves when they take focus, so the overlay disappeared until it was dragged. It now puts itself back on top every second without taking focus. It leaves games in exclusive fullscreen alone, because raising any window over them makes Windows minimize the game; no ordinary window can show over exclusive fullscreen, so use borderless or windowed fullscreen in the game to see the overlay.

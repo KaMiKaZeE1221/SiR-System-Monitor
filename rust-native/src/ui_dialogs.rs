@@ -34,7 +34,7 @@ const GUIDE: &[(&str, &str, &[&str])] = &[
         &[
             "Use **Visible Sensors** to show/hide whole groups (FPS, CPU, GPU, Memory, PSU, Fans, Network, Ping, Drives, Other).",
             "Use **Sensor Selection** for per-sensor visibility, ordering and renaming.",
-            "Drag a card by its title to reorder it, and drag the corner grip to resize the cards.",
+            "Drag a card by its title to reorder it, and drag the corner grip to resize it. Sizes snap to a fine 8 px grid (the Web Monitor uses the same grid), and cards locked together resize as one.",
             "Use **Summary Mode** for a session overview with minimum, average and maximum values.",
             "Right-click a sensor row to rename it, graph it, add it to the overlay or set an alert.",
         ],
@@ -92,11 +92,92 @@ const GUIDE: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
+/// In-depth Fan Control walkthrough, shown when Fan Control is opened.
+const FAN_GUIDE_INTRO: &[&str] = &[
+    "**Fan Control is experimental.** SiR only writes to fans you assign; every other fan stays on BIOS / automatic control, and **Return All Fans to BIOS** undoes everything at once.",
+    "**Recommended order:** enable Enhanced Sensors → turn on guarded fan control → identify each fan → choose an assignment → build a curve → set the safety values → test under load.",
+];
+
+const FAN_GUIDE: &[(&str, &str, &[&str])] = &[
+    (
+        icon::HDD_STACK_FILL,
+        "1) Before You Start",
+        &[
+            "Fan control needs **Enhanced Hardware Sensors**. Use **Enable Enhanced Sensors** in the Fan Control header; SiR restarts with administrator rights.",
+            "The **PawnIO** low-level hardware driver must be installed (Settings → Monitoring → Sensor Sources shows an install button if it is missing).",
+            "Only channels your motherboard or GPU lets software write are listed as writable. **Pumps, AIOs and PSU fans are protected** and always stay on hardware automatic control.",
+            "If no writable controls are detected, your board's fan chip may not be supported or may be locked by firmware; leave fan control to the BIOS in that case.",
+        ],
+    ),
+    (
+        icon::SHIELD_CHECK,
+        "2) Turn On Guarded Fan Control",
+        &[
+            "Switch on **Enable guarded fan control** in the header. Nothing changes until you give a fan an assignment other than **BIOS / Automatic**.",
+            "**Low-RPM 100% recovery pulse** briefly runs a fan at full speed if it stalls or reads a very low RPM, so it can spin back up.",
+            "**Return All Fans to BIOS** hands every fan back to the motherboard immediately. Fans also return to BIOS when SiR closes normally.",
+        ],
+    ),
+    (
+        icon::FAN,
+        "3) Identify Each Fan",
+        &[
+            "The **Controls** card lists every channel with its live RPM and the command SiR is sending.",
+            "To find out which header is which, set one fan to **Manual**, move its **Speed** slider, and watch which fan's RPM (or which physical fan) changes.",
+            "Use **Hide this fan card** for empty headers or fans you never want to touch; **Show hidden** brings them back.",
+        ],
+    ),
+    (
+        icon::SLIDERS,
+        "4) Choose an Assignment",
+        &[
+            "**BIOS / Automatic**: the motherboard controls the fan as if SiR were not running.",
+            "**Manual**: a fixed speed from the **Speed** slider (20% to 100%). Good for testing or for a fan you want constant.",
+            "**Global Curve**: follows one shared temperature curve. Assign it to case fans that should react together.",
+            "**Custom Curve**: this fan gets its own independent curve, for example a CPU cooler that follows CPU temperature while case fans follow GPU temperature.",
+            "**Output offset** adds or removes up to 50% on top of the manual or curve value, handy for evening out fans of different sizes on the same curve.",
+            "**Assign Global Curve to all writable fans** (in Curve Studio) is a quick way to start.",
+        ],
+    ),
+    (
+        icon::BEZIER2,
+        "5) Build a Curve in Curve Studio",
+        &[
+            "Pick **Global Curve** or a fan's **Custom curve** in the **Edit curve** list, or press **Edit global curve / Configure temperature curve** on a fan card.",
+            "Choose the **Primary temperature** the fan should follow (for example CPU Tctl/Tdie or GPU hotspot). Tick **Average two temperature sensors** to blend in a second sensor.",
+            "Drag the points on the graph, or type exact values in the **Temperature** and **Fan** fields. **Add point** allows up to 8 points; **Reset curve** restores the default.",
+            "The **Live curve point** shows the current temperature and the speed the curve asks for right now.",
+            "Keep the curve rising from left to right: a gentle slope at idle temperatures and a steeper climb toward your limit.",
+        ],
+    ),
+    (
+        icon::THERMOMETER_HALF,
+        "6) Safety Values",
+        &[
+            "**Safe minimum %** is the lowest speed a curve may command. SiR never goes below an absolute floor of 20%.",
+            "**Hysteresis °C** stops fans from pulsing up and down when the temperature sits right on a curve point; 2 to 3 °C works well.",
+            "**Emergency °C**: at or above this temperature the fan jumps to 100%. Fans also go to 100% if their temperature sensor stops reporting.",
+            "Speed changes ramp gradually, and a heartbeat returns fans to BIOS control if SiR stops responding.",
+        ],
+    ),
+    (
+        icon::ACTIVITY,
+        "7) Test and Fine-Tune",
+        &[
+            "Run a game or a stress test and watch temperatures and RPM on the dashboard (add the fans to the overlay to see them in-game).",
+            "If a fan is too loud at idle, lower the first curve points; if temperatures climb too high under load, raise the upper points or lower Emergency °C.",
+            "Export a settings backup once you are happy (Settings → Backup / Restore).",
+            "You can reopen this guide any time with the **?** guide button in the header while Fan Control is open.",
+        ],
+    ),
+];
+
 impl NativeMonitorApp {
     pub(crate) fn dialogs(&mut self, ctx: &egui::Context) {
         match self.dialog {
             Some(Dialog::Diagnostics) => self.diagnostics_dialog(ctx),
-            Some(Dialog::SetupGuide) => self.setup_guide(ctx),
+            Some(Dialog::SetupGuide) => self.setup_guide(ctx, false),
+            Some(Dialog::FanGuide) => self.setup_guide(ctx, true),
             Some(Dialog::ImportSettings) => self.import_dialog(ctx),
             Some(Dialog::EnhancedConfirm) => self.enhanced_confirm_dialog(ctx),
             _ => {}
@@ -498,42 +579,55 @@ impl NativeMonitorApp {
         }
     }
 
-    fn setup_guide(&mut self, ctx: &egui::Context) {
+    /// The Setup Guide, or (with `fan`) the Fan Control Guide in the same style.
+    fn setup_guide(&mut self, ctx: &egui::Context, fan: bool) {
+        let (title, intro, sections, dont_show_label) = if fan {
+            ("Fan Control Guide", FAN_GUIDE_INTRO, FAN_GUIDE, "Don't show this again")
+        } else {
+            (
+                "Setup Guide",
+                &[
+                    "**Quick start:** keep Built-in Sensors enabled, optionally enable Enhanced Hardware Sensors, then fine-tune with Sensor Selection and Overlay Settings.",
+                    "**Recommended setup order:** launch SiR -> verify built-in groups -> optionally enable enhanced sensors -> tune overlay/web monitor -> save a backup export.",
+                ][..],
+                GUIDE,
+                "Don't show this again on startup",
+            )
+        };
         let theme = self.theme.clone();
         let screen = ctx.content_rect();
         let width = (screen.width() - 80.0).clamp(320.0, 760.0);
         let height = (screen.height() - 60.0).clamp(240.0, 900.0);
         let mut close = false;
-        let response = egui::Modal::new(egui::Id::unique("setup-guide"))
+        let response = egui::Modal::new(egui::Id::unique(if fan { "fan-guide" } else { "setup-guide" }))
             .frame(self.modal_frame())
             .backdrop_color(Color32::from_black_alpha(150))
             .show(ctx, |ui| {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                close |= self.dialog_header(ui, None, "Setup Guide", None, width);
+                close |= self.dialog_header(ui, None, title, None, width);
                 egui::ScrollArea::vertical().id_salt("guide-scroll").max_height(height - 140.0).auto_shrink([false, true]).show(ui, |ui| {
                     egui::Frame::new().inner_margin(egui::Margin::same(14)).show(ui, |ui| {
                         ui.set_width(width - 40.0);
                         ui.spacing_mut().item_spacing.y = 12.0;
                         theme::frame_inset(&theme).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
                             ui.set_width(width - 62.0);
-                            let mut dont_show = !self.settings.show_setup_guide;
-                            if theme::check_box(ui, &theme, &mut dont_show, "Don't show this again on startup").changed() {
-                                self.settings.show_setup_guide = !dont_show;
+                            let flag = if fan { &mut self.settings.show_fan_guide } else { &mut self.settings.show_setup_guide };
+                            let mut dont_show = !*flag;
+                            if theme::check_box(ui, &theme, &mut dont_show, dont_show_label).changed() {
+                                *flag = !dont_show;
                                 self.mark_dirty();
                             }
                         });
-                        for text in [
-                            "**Quick start:** keep Built-in Sensors enabled, optionally enable Enhanced Hardware Sensors, then fine-tune with Sensor Selection and Overlay Settings.",
-                            "**Recommended setup order:** launch SiR -> verify built-in groups -> optionally enable enhanced sensors -> tune overlay/web monitor -> save a backup export.",
-                        ] {
+                        for text in intro {
                             theme::frame_highlight(&theme).show(ui, |ui| {
                                 ui.set_width(width - 66.0);
                                 ui.add(egui::Label::new(rich_job(text, Theme::fixed_bold(18.5), Theme::fixed_bold(18.5), theme.text, width - 66.0)).wrap());
                             });
                         }
-                        for (index, (glyph, title, items)) in GUIDE.iter().enumerate() {
-                            let open = self.guide_open.contains(&index);
+                        for (index, (glyph, title, items)) in sections.iter().enumerate() {
+                            let open_set = if fan { &mut self.fan_guide_open } else { &mut self.guide_open };
+                            let open = open_set.contains(&index);
                             egui::Frame::new()
                                 .fill(theme.panel_card.gamma_multiply(if theme.dark { 0.6 } else { 1.0 }))
                                 .stroke(Stroke::new(1.0, theme.button_border))
@@ -554,9 +648,9 @@ impl NativeMonitorApp {
                                     );
                                     if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                         if open {
-                                            self.guide_open.remove(&index);
+                                            open_set.remove(&index);
                                         } else {
-                                            self.guide_open.insert(index);
+                                            open_set.insert(index);
                                         }
                                     }
                                     if open {

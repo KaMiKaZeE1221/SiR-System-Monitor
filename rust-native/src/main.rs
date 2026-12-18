@@ -238,6 +238,7 @@ struct Snapshot {
     groups: BTreeMap<String, Vec<usize>>,
     fan_controls: Vec<Value>,
     captured_at_ms: i64,
+    #[allow(dead_code)]
     enhanced_ready: bool,
     /// The collector has finished discovering sensors (no enhanced family still initializing).
     discovery_done: bool,
@@ -401,6 +402,7 @@ enum View {
 enum Dialog {
     Diagnostics,
     SetupGuide,
+    FanGuide,
     ImportSettings,
     EnhancedConfirm,
 }
@@ -481,6 +483,8 @@ struct NativeMonitorApp {
 
     // Dashboard interaction
     dragging_group: Option<String>,
+    /// Card corner being dragged: (group, card size when the drag began).
+    resizing_card: Option<(String, egui::Vec2)>,
 
     // Settings panel
     settings_search: String,
@@ -516,6 +520,7 @@ struct NativeMonitorApp {
     diagnostics_busy: usize,
     diagnostics_status: String,
     guide_open: BTreeSet<usize>,
+    fan_guide_open: BTreeSet<usize>,
 
     overlay_applied: Option<([f32; 2], bool)>,
     overlay_size: Vec2,
@@ -640,6 +645,7 @@ impl NativeMonitorApp {
             alert_fired: HashMap::new(),
             activity_log: HashMap::new(),
             dragging_group: None,
+            resizing_card: None,
             settings_search: String::new(),
             open_groups: BTreeSet::new(),
             open_sections: BTreeSet::new(),
@@ -668,6 +674,7 @@ impl NativeMonitorApp {
             diagnostics_busy: 0,
             diagnostics_status: "Ready to run a diagnostic.".into(),
             guide_open: BTreeSet::new(),
+            fan_guide_open: BTreeSet::from([0]),
             overlay_applied: None,
             overlay_size: Vec2::new(360.0, 120.0),
             overlay_shrink_since: None,
@@ -696,6 +703,28 @@ impl NativeMonitorApp {
                 if bridge::is_elevated() { "yes" } else { "no" }
             ),
         );
+        // Debug builds only: open a view straight away for screenshot checks.
+        if cfg!(debug_assertions) {
+            match std::env::var("SIR_TEST_VIEW").as_deref() {
+                Ok("fan") => {
+                    app.view = View::FanControl;
+                    app.dialog = Some(Dialog::FanGuide);
+                }
+                Ok("alerts") => {
+                    app.dialog = None;
+                    app.settings.settings_open = true;
+                    app.open_groups.insert("Monitoring");
+                    app.open_sections.insert("Sensor Alerts");
+                }
+                Ok("sources") => {
+                    app.dialog = None;
+                    app.settings.settings_open = true;
+                    app.open_groups.insert("Monitoring");
+                    app.open_sections.insert("Sensor Sources");
+                }
+                _ => {}
+            }
+        }
         app
     }
 
@@ -798,7 +827,9 @@ impl NativeMonitorApp {
             let layout = &self.settings.layout;
             ids.extend(layout.overlay.sensors.iter().cloned());
             ids.extend(layout.graph_sensors.iter().cloned());
-            ids.extend(layout.alerts.keys().cloned());
+            if !layout.alerts_disabled {
+                ids.extend(layout.alerts.keys().cloned());
+            }
             Some(Arc::new(ids.into_iter().collect::<Vec<_>>()))
         };
         if wanted != self.active_sensor_ids {
@@ -830,6 +861,9 @@ impl NativeMonitorApp {
     }
 
     fn sensor_alert(&self, sensor: &Sensor) -> Option<AlertSeverity> {
+        if self.settings.layout.alerts_disabled {
+            return None;
+        }
         let rule = self.settings.layout.alerts.get(&sensor.id)?;
         rule.triggered(sensor.numeric()?).then_some(rule.severity)
     }
@@ -1030,7 +1064,8 @@ impl NativeMonitorApp {
             .alerts
             .iter()
             .filter(|(id, rule)| {
-                self.snapshot
+                !self.settings.layout.alerts_disabled
+                    && self.snapshot
                     .sensor(id)
                     .and_then(Sensor::numeric)
                     .is_some_and(|value| rule.triggered(value))
@@ -1054,6 +1089,9 @@ impl NativeMonitorApp {
     }
 
     fn check_alerts(&mut self) {
+        if self.settings.layout.alerts_disabled {
+            return;
+        }
         let mut messages = Vec::new();
         for (id, rule) in &self.settings.layout.alerts {
             let Some(sensor) = self.snapshot.sensor(id) else {

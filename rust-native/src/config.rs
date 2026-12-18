@@ -515,6 +515,8 @@ pub struct Layout {
     pub hidden_groups: BTreeSet<String>,
     pub graph_sensors: BTreeSet<String>,
     pub alerts: BTreeMap<String, AlertRule>,
+    /// Master switch: every alert rule is ignored while this is set.
+    pub alerts_disabled: bool,
     pub overlay: OverlaySettings,
     pub animations: AnimationSettings,
 }
@@ -586,6 +588,7 @@ impl Default for Layout {
             hidden_groups: BTreeSet::new(),
             graph_sensors: BTreeSet::new(),
             alerts: BTreeMap::new(),
+            alerts_disabled: false,
             overlay: OverlaySettings::default(),
             animations: AnimationSettings::default(),
         }
@@ -692,6 +695,8 @@ pub struct Settings {
     pub summary_mode: bool,
     pub settings_open: bool,
     pub show_setup_guide: bool,
+    /// Show the Fan Control Guide each time Fan Control is opened.
+    pub show_fan_guide: bool,
     pub layout: Layout,
     pub fan_control: FanControlSettings,
     pub web_monitor: WebMonitorSettings,
@@ -715,6 +720,7 @@ impl Default for Settings {
             summary_mode: false,
             settings_open: false,
             show_setup_guide: true,
+            show_fan_guide: true,
             layout: Layout::default(),
             fan_control: FanControlSettings::default(),
             web_monitor: WebMonitorSettings::default(),

@@ -12,7 +12,7 @@ use eframe::egui::{
     text::{LayoutJob, TextFormat},
 };
 
-use crate::theme::Theme;
+use crate::theme::{Theme, icon};
 
 // ---------------------------------------------------------------------------
 // Fonts and colours
@@ -1066,6 +1066,23 @@ pub fn number_input_styled(
 }
 
 /// `.detection-select` drop-down. Returns true when the selection changed.
+/// Start an option label with this to show a green tick beside it.
+pub const TICK_PREFIX: &str = "\u{F633} ";
+
+/// Paints an option label, drawing a leading [TICK_PREFIX] in the accent color.
+fn paint_option_label(ui: &Ui, theme: &Theme, pos: Pos2, label: &str, font: &FontId, color: Color32) {
+    let painter = ui.painter();
+    match label.strip_prefix(TICK_PREFIX) {
+        Some(rest) => {
+            let tick = painter.text(pos, Align2::LEFT_CENTER, icon::CHECK_LG, font.clone(), theme.accent_light);
+            painter.text(Pos2::new(tick.right() + 6.0, pos.y), Align2::LEFT_CENTER, rest, font.clone(), color);
+        }
+        None => {
+            painter.text(pos, Align2::LEFT_CENTER, label, font.clone(), color);
+        }
+    }
+}
+
 pub fn select(
     ui: &mut Ui,
     theme: &Theme,
@@ -1169,11 +1186,12 @@ pub fn select_enabled(
                                     },
                                 );
                             }
-                            ui.painter().text(
+                            paint_option_label(
+                                ui,
+                                theme,
                                 Pos2::new(item.left() + 9.0, item.center().y),
-                                Align2::LEFT_CENTER,
                                 label,
-                                font.clone(),
+                                &font,
                                 theme.text,
                             );
                             if item_response.clicked() && !selected {

@@ -12,6 +12,17 @@ use crate::{
 };
 
 const CARD_PAD: f32 = 16.0;
+/// Card sizes snap to this grid pitch (the Web Monitor page uses the same step).
+pub(crate) const GRID_STEP: f32 = 8.0;
+
+/// Snaps a card size so the size plus the gap after it is a whole number of grid
+/// steps; cards placed one after another then always start on the grid.
+pub(crate) fn snap_to_grid(size: f32, gap: f32, min: f32, max: f32) -> f32 {
+    let min_steps = ((min + gap) / GRID_STEP).ceil();
+    let max_steps = ((max + gap) / GRID_STEP).floor().max(min_steps);
+    let steps = ((size + gap) / GRID_STEP).round().clamp(min_steps, max_steps);
+    steps * GRID_STEP - gap
+}
 const TITLE_HEIGHT: f32 = 50.0;
 
 impl NativeMonitorApp {
@@ -196,7 +207,9 @@ impl NativeMonitorApp {
                 self.settings.settings_open = !settings_open;
                 self.mark_dirty();
             }
-            Some("guide") => self.dialog = Some(Dialog::SetupGuide),
+            Some("guide") => {
+                self.dialog = Some(if fan_view { Dialog::FanGuide } else { Dialog::SetupGuide });
+            }
             Some("diagnostics") => self.dialog = Some(Dialog::Diagnostics),
             Some("overlay") => {
                 self.settings.layout.overlay.enabled = !overlay_on;
@@ -227,6 +240,10 @@ impl NativeMonitorApp {
                 } else {
                     View::FanControl
                 };
+                // Walk new users through fan setup each time they open Fan Control.
+                if !fan_view && self.settings.show_fan_guide && self.dialog.is_none() {
+                    self.dialog = Some(Dialog::FanGuide);
+                }
             }
             Some("summary") => {
                 if fan_view {
@@ -264,17 +281,27 @@ impl NativeMonitorApp {
         let sizes = if summary { layout.summary_group_sizes.clone() } else { layout.group_sizes.clone() };
         let shared_size = Vec2::new(layout.card_width, layout.card_height);
         let size_of = move |group: &str| -> Vec2 {
-            match sizes.get(group) {
+            let size = match sizes.get(group) {
                 Some([width, height]) if !locked => Vec2::new(*width, *height),
                 _ => shared_size,
-            }
+            };
+            Vec2::new(
+                snap_to_grid(size.x, gap, 180.0, 3000.0),
+                snap_to_grid(size.y, gap, 160.0, 1600.0),
+            )
         };
+        let card_height = if free_size { card_height } else { snap_to_grid(card_height, gap, 220.0, 900.0) };
 
         let mut actions = Vec::new();
         let mut drop_target: Option<usize> = None;
-        let mut height_delta = 0.0;
-        // (group, size it was drawn at, drag delta) for a corner being dragged.
+        // (group, card size when the drag began, total drag) for a corner being dragged.
         let mut resized: Option<(String, Vec2, Vec2)> = None;
+        let drag_total = ui.input(|input| {
+            match (input.pointer.press_origin(), input.pointer.interact_pos()) {
+                (Some(origin), Some(now)) => now - origin,
+                _ => Vec2::ZERO,
+            }
+        });
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(14.0);
             if groups.is_empty() {
@@ -335,12 +362,14 @@ impl NativeMonitorApp {
                 if title_drag.drag_started() {
                     self.dragging_group = Some(group.clone());
                 }
-                if grip_drag.dragged() {
-                    if free_size {
-                        resized = Some((group.clone(), card_rect.size(), grip_drag.drag_delta()));
-                    } else {
-                        height_delta += grip_drag.drag_delta().y;
-                    }
+                if grip_drag.drag_started() {
+                    self.resizing_card = Some((group.clone(), card_rect.size()));
+                }
+                if grip_drag.dragged()
+                    && let Some((resizing, start)) = &self.resizing_card
+                    && resizing == group
+                {
+                    resized = Some((group.clone(), *start, drag_total));
                 }
             }
             if released && let Some(group) = self.dragging_group.take()
@@ -355,26 +384,39 @@ impl NativeMonitorApp {
         if self.dragging_group.is_some() && !ui.input(|input| input.pointer.any_down()) {
             self.dragging_group = None;
         }
-        if height_delta != 0.0 {
-            self.settings.layout.card_height =
-                (self.settings.layout.card_height + height_delta).clamp(220.0, 900.0);
-            self.mark_dirty();
+        if !ui.input(|input| input.pointer.any_down()) {
+            self.resizing_card = None;
         }
-        if let Some((group, drawn, delta)) = resized
-            && delta != Vec2::ZERO
-        {
-            let max_width = (ui.available_width() - 8.0).max(180.0);
-            let width = (drawn.x + delta.x).clamp(180.0, max_width.max(180.0));
-            let height = (drawn.y + delta.y).clamp(160.0, 1600.0);
+        // Resizing snaps to the grid, whether cards are locked together or not.
+        if let Some((group, start, delta)) = resized {
             let layout = &mut self.settings.layout;
-            if layout.lock_card_sizes {
-                layout.card_width = width;
-                layout.card_height = height;
+            if free_size {
+                let max_width = (ui.available_width() - 8.0).max(180.0);
+                let width = snap_to_grid(start.x + delta.x, gap, 180.0, max_width.min(3000.0));
+                let height = snap_to_grid(start.y + delta.y, gap, 160.0, 1600.0);
+                let current = if layout.lock_card_sizes {
+                    Some([layout.card_width, layout.card_height])
+                } else {
+                    let sizes = if summary { &layout.summary_group_sizes } else { &layout.group_sizes };
+                    sizes.get(&group).copied()
+                };
+                if current != Some([width, height]) {
+                    if layout.lock_card_sizes {
+                        layout.card_width = width;
+                        layout.card_height = height;
+                    } else {
+                        let sizes = if summary { &mut layout.summary_group_sizes } else { &mut layout.group_sizes };
+                        sizes.insert(group, [width, height]);
+                    }
+                    self.mark_dirty();
+                }
             } else {
-                let sizes = if summary { &mut layout.summary_group_sizes } else { &mut layout.group_sizes };
-                sizes.insert(group, [width, height]);
+                let height = snap_to_grid(start.y + delta.y, gap, 220.0, 900.0);
+                if layout.card_height != height {
+                    layout.card_height = height;
+                    self.mark_dirty();
+                }
             }
-            self.mark_dirty();
         }
         self.apply_actions(actions);
     }
@@ -814,4 +856,21 @@ fn sparkline(
         })
         .collect::<Vec<_>>();
     painter.line(points, Stroke::new(1.5, color));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GRID_STEP, snap_to_grid};
+
+    #[test]
+    fn card_sizes_land_on_the_grid() {
+        for gap in [4.0, 14.0, 16.0, 21.0] {
+            for size in [150.0, 181.0, 333.3, 420.0, 999.0] {
+                let snapped = snap_to_grid(size, gap, 180.0, 3000.0);
+                assert!(snapped >= 180.0);
+                assert_eq!(((snapped + gap) % GRID_STEP).abs(), 0.0);
+                assert!((snapped - size).abs() <= GRID_STEP || size < 180.0);
+            }
+        }
+    }
 }

@@ -58,10 +58,12 @@
     body.display-dark { color-scheme: dark; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--layout-card-min-width)), 1fr)); gap: var(--layout-card-gap); }
     body.layout-stacked .grid { grid-template-columns: minmax(0, 1fr); }
-    body.layout-custom .grid { grid-template-columns: repeat(36, minmax(0, 1fr)); grid-auto-rows: 8px; grid-auto-flow: dense; }
+    /* Custom layout: a dense 8px grid shared with the desktop app. Each card spans whole grid
+       steps and keeps the card gap as its right/bottom margin, so every edge lands on the grid. */
+    body.layout-custom .grid { grid-template-columns: repeat(auto-fill, 8px); grid-auto-rows: 8px; grid-auto-flow: dense; gap: 0; }
     .card { border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-secondary); padding: 14px; height: var(--layout-card-height); overflow: hidden; display: flex; flex-direction: column; contain: layout style paint; transition: transform .2s ease, opacity .2s ease; }
     .card:hover { transform: translateY(-1px); }
-    body.layout-custom .card { height: auto; min-width: 0; position: relative; }
+    body.layout-custom .card { height: auto; min-width: 0; position: relative; margin: 0 var(--layout-card-gap) var(--layout-card-gap) 0; }
     .resize-handle { position: absolute; right: 5px; bottom: 5px; width: 12px; height: 12px; border-right: 2px solid var(--accent-light); border-bottom: 2px solid var(--accent-light); cursor: nwse-resize; opacity: .85; touch-action: none; z-index: 2; }
     .resize-handle:hover { opacity: 1; }
     body.card-resizing, body.card-resizing * { cursor: nwse-resize !important; user-select: none; }
@@ -274,9 +276,10 @@
       scheduleWebAmbientIconMotion();
     }
 
-    function scheduleWebAmbientIconMotion(delayMs = 250) {
+    // Card icons animate only while the pointer is over their card (no ambient cycling).
+    function scheduleWebAmbientIconMotion() {
       if (domState.ambientMotionTimer !== null) clearTimeout(domState.ambientMotionTimer);
-      domState.ambientMotionTimer = setTimeout(runWebAmbientIconMotionCycle, Math.max(0, Number(delayMs) || 0));
+      domState.ambientMotionTimer = null;
     }
 
     function runWebAmbientIconMotionCycle() {
@@ -767,10 +770,12 @@
       const gridStyles = getComputedStyle(grid);
       const customLayout = domState.layoutPreset === 'custom';
       const measuredColumns = Math.max(1, (gridStyles.gridTemplateColumns || '').split(' ').filter((track) => (parseFloat(track) || 0) > 1).length);
-      const columns = customLayout ? 36 : measuredColumns;
-      const gap = parseFloat(gridStyles.columnGap || gridStyles.gap || '10') || 10;
+      const columns = measuredColumns;
+      const gap = customLayout
+        ? (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--layout-card-gap')) || 0)
+        : (parseFloat(gridStyles.columnGap || gridStyles.gap || '10') || 10);
       const containerWidth = Math.max(1, grid.clientWidth || window.innerWidth || 1200);
-      const columnWidth = Math.max(customLayout ? 1 : 120, (containerWidth - (gap * (columns - 1))) / columns);
+      const columnWidth = customLayout ? GRID_STEP : Math.max(120, (containerWidth - (gap * (columns - 1))) / columns);
       const configuredMinWidth = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--layout-card-min-width')) || 180;
       const configuredDefaultWidth = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--layout-card-default-width')) || configuredMinWidth;
       const configuredHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--layout-card-height')) || 360;
@@ -784,7 +789,9 @@
         const groupLayout = layout[group] || {};
         const desiredWidth = Number(groupLayout.width);
         const targetWidth = Number.isFinite(desiredWidth) && desiredWidth >= configuredMinWidth ? desiredWidth : configuredDefaultWidth;
-        if ((Number.isFinite(desiredWidth) && desiredWidth >= 180) || customLayout) {
+        if (customLayout) {
+          card.style.gridColumn = 'span ' + gridSpan(targetWidth, gap, columns);
+        } else if (Number.isFinite(desiredWidth) && desiredWidth >= 180) {
           const rawSpan = Math.round((targetWidth + gap) / (columnWidth + gap));
           const webSpan = Math.min(Math.max(1, rawSpan), columns);
           card.style.gridColumn = 'span ' + webSpan;
@@ -792,8 +799,7 @@
         const desiredHeight = Number(groupLayout.height);
         if (customLayout) {
           const targetHeight = Number.isFinite(desiredHeight) && desiredHeight >= 220 && desiredHeight <= 900 ? desiredHeight : configuredHeight;
-          const rowSpan = Math.max(1, Math.round((targetHeight + gap) / (8 + gap)));
-          card.style.gridRow = 'span ' + rowSpan;
+          card.style.gridRow = 'span ' + gridSpan(targetHeight, gap);
           card.style.height = 'auto';
         } else if (Number.isFinite(desiredHeight) && desiredHeight >= 220 && desiredHeight <= 900) {
           card.style.height = desiredHeight + 'px';
@@ -850,7 +856,7 @@
 
         card.appendChild(rowsWrap);
         if (customLayout && domState.resizable && !domState.summaryMode) {
-          attachResizeHandle(card, group, gap, columnWidth, columns);
+          attachResizeHandle(card, group, gap, columns);
         }
         grid.appendChild(card);
 
@@ -862,7 +868,15 @@
     }
 
     // Drag a card's corner to resize it (Custom layout); the size is saved in the app.
-    function attachResizeHandle(card, group, gap, columnWidth, columns) {
+    // Grid pitch for Custom layout; the desktop app snaps to the same step.
+    const GRID_STEP = 8;
+    // Whole grid steps a card of this size covers (its size plus the gap after it).
+    function gridSpan(size, gap, maxSpan) {
+      const span = Math.max(1, Math.round((size + gap) / GRID_STEP));
+      return maxSpan ? Math.min(span, Math.max(1, maxSpan)) : span;
+    }
+
+    function attachResizeHandle(card, group, gap, columns) {
       const handle = document.createElement('div');
       handle.className = 'resize-handle';
       handle.title = 'Drag to resize';
@@ -875,14 +889,19 @@
         const startY = event.clientY;
         let width = start.width;
         let height = start.height;
+        let spanX = gridSpan(width, gap, columns);
+        let spanY = gridSpan(height, gap);
         domState.resizing = true;
         document.body.classList.add('card-resizing');
         const move = (e) => {
           width = Math.min(1600, Math.max(180, start.width + e.clientX - startX));
           height = Math.min(900, Math.max(220, start.height + e.clientY - startY));
-          const span = Math.min(columns, Math.max(1, Math.round((width + gap) / (columnWidth + gap))));
-          card.style.gridColumn = 'span ' + span;
-          card.style.gridRow = 'span ' + Math.max(1, Math.round((height + gap) / (8 + gap)));
+          // Keep the snapped size inside the range the app accepts (180-1600 x 220-900).
+          const clampSpan = (span, min, max) => Math.min(Math.floor((max + gap) / GRID_STEP), Math.max(Math.ceil((min + gap) / GRID_STEP), span));
+          spanX = Math.min(columns, clampSpan(gridSpan(width, gap), 180, 1600));
+          spanY = clampSpan(gridSpan(height, gap), 220, 900);
+          card.style.gridColumn = 'span ' + spanX;
+          card.style.gridRow = 'span ' + spanY;
         };
         const up = () => {
           handle.removeEventListener('pointermove', move);
@@ -890,7 +909,8 @@
           handle.removeEventListener('pointercancel', up);
           domState.resizing = false;
           document.body.classList.remove('card-resizing');
-          const size = { width: Math.round(width), height: Math.round(height) };
+          // Save the snapped size, so the app and page agree on the grid.
+          const size = { width: spanX * GRID_STEP - gap, height: spanY * GRID_STEP - gap };
           domState.layoutOverrides[group] = size;
           domState.structureKey = '';
           const tokenSuffix = authToken ? ('?token=' + encodeURIComponent(authToken)) : '';

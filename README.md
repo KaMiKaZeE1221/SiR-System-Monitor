@@ -46,7 +46,6 @@ Version 2.0.0 is the native Rust build, available from the [latest release](http
 | **App telemetry** | Monitor SiR's own CPU/RAM use, uptime, process/window counts, refresh timing, sensor counts, active alerts, and Web Monitor connections. |
 | **Built-in diagnostics** | Run support-oriented checks, copy a combined report, or create a privacy-scrubbed ZIP support bundle directly from the app. |
 | **Layered crash recovery** | Automatically restarts a stalled sensor collector, reloads a failed dashboard/GPU renderer, or relaunches the full app after an unrecoverable crash. |
-| **Configurable motion** | Independently control settings, dialog, Summary transition, and sensor-card icon animations, with matching Web Monitor behavior. |
 | **Profiles and portability** | Save named profiles or export the complete setup to JSON for backup and transfer. |
 
 Sensor groups include **FPS, CPU, GPU, Memory, PSU, Fans, Network, Ping, Drives, App, and Other**. FPS, generated-FPS, and frame-time values appear when an enabled source provides them. Generated FPS requires the game or display driver to expose an explicit generated-frame type to the bundled PresentMon collector; unsupported paths are left at zero rather than estimated.
@@ -90,7 +89,6 @@ Get the latest Windows installer or portable build from [GitHub Releases](https:
 2. Leave **Settings → Monitoring → Sensor Sources → Built-in Sensors** enabled.
 3. Open **Monitoring → Visible Sensors** and **Sensor Selection** to choose and arrange the readings you want.
 4. Choose separate normal and Summary card presets under **Appearance → Layout**, or select **Custom** for either mode to resize its cards independently.
-5. Fine-tune interface motion under **Appearance → Animations**, including the effects mirrored to the Web Monitor.
 6. Enable **Enhanced Hardware Sensors** only if you want the additional readings supported by your hardware.
 7. Optionally configure the overlay, alerts, guarded fan control, Web Monitor, startup behavior, and a settings profile. Use **Diagnostics → Create Support Bundle** when preparing a privacy-scrubbed support archive.
 
@@ -126,7 +124,7 @@ Availability still depends on the hardware, firmware, driver, Windows permission
 
 ### Experimental fan control
 
-Open the dedicated **Fan Control** workspace from the dashboard's top action row after enabling Enhanced Hardware Sensors. SiR uses writable LibreHardwareMonitor controls for supported motherboard/controller channels, its NVAPI-backed path for NVIDIA GPUs, and a bundled ADLX path for compatible modern AMD Radeon GPUs. Unsupported hardware remains monitoring-only; the FanControl application itself is not required or bundled.
+Open the dedicated **Fan Control** workspace from the dashboard's top action row after enabling Enhanced Hardware Sensors. A step-by-step **Fan Control Guide** opens with it (tick **Don't show this again** to skip it; the header's guide button reopens it). SiR uses writable LibreHardwareMonitor controls for supported motherboard/controller channels, its NVAPI-backed path for NVIDIA GPUs, and a bundled ADLX path for compatible modern AMD Radeon GPUs. Unsupported hardware remains monitoring-only; the FanControl application itself is not required or bundled.
 
 Each eligible channel can remain on **BIOS / Automatic**, use a fixed **Manual Percentage**, follow its own **Temperature Curve**, or use the shared **Global Curve**. Both individual and global curves can use one built-in temperature sensor or average two selected sensors—for example CPU Package and GPU Core—before calculating fan duty. A signed per-fan offset can then tune the final software-controlled output for fans that respond differently. Fan names can be edited in place and reset to their detected names at any time.
 
@@ -193,7 +191,6 @@ Normal and Summary geometry and card order are stored separately, so resizing or
 - Font family, size, bold text, and monospace value controls
 - Celsius or Fahrenheit temperature display
 - Optional glow-effect disable switch
-- Optional settings-animation disable switch
 
 ## On-screen overlay
 
@@ -236,7 +233,7 @@ Use `127.0.0.1` for access from the same PC. Use `0.0.0.0` only when another tru
 
 ## Alerts, profiles, and saved settings
 
-Sensor Alerts support `>=`, `>`, `<=`, and `<` conditions, configurable cooldowns, and Warning or Critical severity. Triggered sensors are highlighted in the desktop dashboard, overlay, and Web Monitor.
+Sensor Alerts support `>=`, `>`, `<=`, and `<` conditions, configurable cooldowns, and Warning or Critical severity. Triggered sensors are highlighted in the desktop dashboard, overlay, and Web Monitor. Sensors with an enabled alert show a green tick in the sensor list, the **Enable alert for selected sensor** switch takes effect straight away, and **Enable all sensor alerts** pauses every rule at once without deleting them.
 
 Under **Settings → Backup & Restore**, you can:
 
