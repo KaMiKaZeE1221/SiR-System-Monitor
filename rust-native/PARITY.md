@@ -74,5 +74,4 @@ difference · ✗ = not ported yet.
 ## Not ported yet (behaviour, not looks)
 - RTSS / MSI Afterburner, AIDA64 and HWiNFO / LHM shared-memory providers.
 - Migrating settings from an existing Electron install automatically on first launch. Importing an Electron backup file (Settings → Import) **is** supported: `src/electron_import.rs` maps its appearance, layout, sensor selection, names, order, alerts, overlay, providers, web monitor, fan control (including fan names) and app-behaviour settings. Electron settings with no native equivalent (window sizes, sidebar width, summary card sizes, colour palettes for the other display mode) are skipped.
-- A signed auto-updater. The update check works, but installing still goes through the release page.
 - Overlay display names come from Windows, so some monitors show a generic "Display N" name.

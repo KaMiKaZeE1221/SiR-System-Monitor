@@ -2,7 +2,7 @@
   <h1>SiR System Monitor</h1>
   <p><strong>Real-time hardware monitoring for Windows, your desktop, your overlay, and your browser.</strong></p>
   <p>
-    <a href="https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest"><img alt="Version 2.0.5" src="https://img.shields.io/badge/version-2.0.5-f97316?style=for-the-badge"></a>
+    <a href="https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest"><img alt="Version 2.0.8" src="https://img.shields.io/badge/version-2.0.8-f97316?style=for-the-badge"></a>
     <a href="#requirements"><img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&amp;logo=windows"></a>
     <a href="./LICENSE.txt"><img alt="GNU GPL v3" src="https://img.shields.io/badge/license-GPL--3.0-3DA639?style=for-the-badge"></a>
   </p>
@@ -18,20 +18,9 @@
 
 ![SiR System Monitor dashboard using the Orange theme](./Screenshots/SiR_System_Monitor_Orange.png)
 
-SiR System Monitor is an open-source Windows desktop app that combines live system telemetry, a configurable sensor dashboard, an on-screen display, alerts, and an optional browser monitor. Its bundled collector handles everyday monitoring without requiring another hardware-monitoring app to remain open.
+SiR System Monitor is an open-source Windows desktop app, written in Rust, that combines live system telemetry, a configurable sensor dashboard, an on-screen display, alerts, and an optional browser monitor. Its bundled collector handles everyday monitoring without requiring another hardware-monitoring app to remain open.
 
-> [!IMPORTANT]
-> Two experimental Rust paths now live beside the stable Electron application. The [Tauri compatibility rebuild](./rust-rewrite/README.md) carries the mature interface and feature set, while the new [native Rust renderer](./rust-native/README.md) removes WebView2 entirely to deliver the memory reduction expected from a Rust rewrite. Version 2.0.0 makes the native Rust renderer the main release; the 1.4.1 Electron build remains available on the Releases page.
-
-## Native Rust build (2.0.x)
-
-Version 2.0.0 is the native Rust build, available from the [latest release](https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest). It looks and works like the Electron app but runs without WebView2/Edge, so it uses a fraction of the memory.
-
-- Download `SiR-System-Monitor-Native-Setup-2.0.5.exe`. It installs as **SiR System Monitor Native** beside the Electron app rather than replacing it; uninstall the 1.4.x app yourself once you have moved over.
-- The installer installs or updates the bundled PawnIO 2.2.0 driver, removing an older PawnIO first.
-- Bring your setup across with **Settings → Import**: backups exported from 1.4.x are converted automatically.
-- Updates come from the same `latest.yml` release feed; the app verifies the installer's SHA-512 before running it.
-- Build it yourself from the repository root with `scripts\build-rust-native.ps1`, and the installer with `scripts\build-rust-native-installer.ps1` (needs Rust, the .NET Framework build tools for the sensor host, and NSIS 3). See [`rust-native/README.md`](./rust-native/README.md) and [`rust-native/PARITY.md`](./rust-native/PARITY.md).
+SiR draws its interface natively with the GPU instead of embedding a browser engine, so it runs without Electron, WebView2 or Edge and uses a fraction of the memory of the 1.x releases. The 2.x releases are the main line of the app; the last Electron release (1.4.1) is still on the [Releases page](https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases) for anyone who needs it, but it no longer receives updates.
 
 ## At a glance
 
@@ -45,35 +34,29 @@ Version 2.0.0 is the native Rust build, available from the [latest release](http
 | **Guarded fan control** | Opt-in manual levels and temperature curves for explicitly supported writable channels, including curves driven by one sensor or the average of two. |
 | **App telemetry** | Monitor SiR's own CPU/RAM use, uptime, process/window counts, refresh timing, sensor counts, active alerts, and Web Monitor connections. |
 | **Built-in diagnostics** | Run support-oriented checks, copy a combined report, or create a privacy-scrubbed ZIP support bundle directly from the app. |
-| **Layered crash recovery** | Automatically restarts a stalled sensor collector, reloads a failed dashboard/GPU renderer, or relaunches the full app after an unrecoverable crash. |
+| **Layered crash recovery** | Automatically restarts a stalled sensor collector, and a watchdog relaunches the app after an unexpected exit. |
 | **Configurable motion** | Independently control settings, dialog, Summary transition, and sensor-card icon animations, with matching Web Monitor behavior. |
 | **Profiles and portability** | Save named profiles or export the complete setup to JSON for backup and transfer. |
 
 Sensor groups include **FPS, CPU, GPU, Memory, PSU, Fans, Network, Ping, Drives, App, and Other**. FPS, generated-FPS, and frame-time values appear when an enabled source provides them. Generated FPS requires the game or display driver to expose an explicit generated-frame type to the bundled PresentMon collector; unsupported paths are left at zero rather than estimated.
 
-## What's new in 1.4.1
+## What's new in 2.0.8
 
-- Separated fan-safety evaluation from low-level sensor refreshes so a blocked hardware device cannot also block fan recovery.
-- Added bounded fan-control leases: stalled refreshes and expired app heartbeats return claimed channels to BIOS/automatic control before the native collector is restarted.
-- Changed missing selected-temperature handling to return directly to BIOS and resume the saved curve on recovery; the optional low-RPM recovery pulse remains separately configurable.
-- Fixed disappearing fan-control sensors retaining their last software duty, including cases where the retained value was 100%.
-- Improved warm sensor-host recovery and timeout logs so a stalled hardware family can be identified from the readable log.
-- Corrected CPU core clocks for live BCLK overclocks when a hardware reading is still normalized to a fixed 100 MHz reference, without double-scaling already-correct readings.
-- Added an optional, persisted low-RPM recovery-pulse switch for fans with zero-RPM operation or unreliable RPM telemetry; the remaining temperature, heartbeat, stale-data, shutdown, and BIOS fallback protections stay active.
-- Kept sensor polling and fan-control leases alive while Windows turns off the display, preventing display power saving from triggering a false 100% fan failsafe.
-- Protected normal and Summary card positions and sizes when entering or leaving Fan Control, including custom layouts that were previously vulnerable to hidden zero-width measurements.
-- Made Discord status react immediately with a single **Connecting** state and one shared connection attempt while Discord completes its IPC handshake.
+- **Keeps running when you leave a Remote Desktop session.** While no Remote Desktop client is connected, SiR keeps collecting sensors, serving the Web Monitor, logging, and running fan control in the background, and brings its window back when you reconnect.
+- **New Settings → About section** showing the versions of SiR, LibreHardwareMonitor, the installed PawnIO driver, and PresentMon.
+- **Animation settings take effect straight away**, including Animation speed and Motion intensity.
+- **The Control Panel follows your theme colour.**
+- **Bundled components updated** to their latest stable releases, including PresentMon 2.6.1. LibreHardwareMonitor stays on 0.9.6, its latest stable release.
 
 See the [full changelog](./CHANGELOG.md) for every change and fix.
 
 ## Download
 
-Get the latest Windows installer or portable build from [GitHub Releases](https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest).
+Get the latest installer, `SiR-System-Monitor-Native-Setup-<version>.exe`, from [GitHub Releases](https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest).
 
-| Build | Best for |
-|---|---|
-| **Setup** | A normal installation with Start menu, desktop shortcut, launch options, and automatic-update support. |
-| **Portable** | Running without a full installation or keeping a self-contained copy. |
+- It installs as **SiR System Monitor Native**, with Start menu and desktop shortcuts and in-app updates.
+- The installer installs or updates the bundled PawnIO 2.2.0 driver, removing an older PawnIO first.
+- **Moving from 1.4.x (Electron):** the 2.x app installs beside it rather than replacing it. Export a backup from 1.4.x, bring it across with **Settings → Backup / Restore → Import** (Electron backups are converted automatically), then uninstall the 1.4.x app yourself.
 
 ### Requirements
 
@@ -86,7 +69,7 @@ Get the latest Windows installer or portable build from [GitHub Releases](https:
 
 ## Quick start
 
-1. Install SiR System Monitor or launch the portable build.
+1. Install SiR System Monitor.
 2. Leave **Settings → Monitoring → Sensor Sources → Built-in Sensors** enabled.
 3. Open **Monitoring → Visible Sensors** and **Sensor Selection** to choose and arrange the readings you want.
 4. Choose separate normal and Summary card presets under **Appearance → Layout**, or select **Custom** for either mode to resize its cards independently.
@@ -103,9 +86,11 @@ SiR uses an isolated, persistent collector so standard sensor refreshes do not r
 | **Built-in Sensors** | No | CPU utilization and overall clock, vendor-neutral base FPS/generated FPS/frame time, memory capacity and activity, storage, network, latency, system data, and supported direct digital PSU telemetry. |
 | **Enhanced Hardware Sensors** | No | Supported CPU/GPU temperatures and clocks, power, voltage, fans, motherboard controllers, storage SMART data, and additional hardware telemetry. Administrator access may be required. |
 | **App telemetry** | No | SiR private working-set memory (comparable to Task Manager), optional private commit and full working set, CPU, uptime, process count, refresh performance, and sensor/alert counts, summed across SiR and the helper processes it starts. Uses the existing refresh cycle and does not start another collector. |
-| **RTSS / MSI** | Yes, optional | Additional FPS, frame-time, and compatible shared-memory telemetry. |
-| **AIDA64** | Yes, optional | Extra sensors exposed through AIDA64 shared memory. |
-| **HWiNFO / LHM Shared Memory** | Yes, optional | Compatibility access to sensors published by HWiNFO or a running LHM shared-memory provider. |
+| **RTSS / MSI** ¹ | Yes, optional | Additional FPS, frame-time, and compatible shared-memory telemetry. |
+| **AIDA64** ¹ | Yes, optional | Extra sensors exposed through AIDA64 shared memory. |
+| **HWiNFO / LHM Shared Memory** ¹ | Yes, optional | Compatibility access to sensors published by HWiNFO or a running LHM shared-memory provider. |
+
+¹ These compatibility providers have not been ported to the 2.x collector yet. Their switches are kept and saved, so an imported 1.4.x setup keeps its choices, but they do not add sensors yet. The bundled PresentMon collector covers FPS and frame time without RTSS.
 
 Only enable compatibility providers you use. This keeps the sensor catalogue cleaner and avoids duplicate readings from overlapping sources.
 
@@ -132,7 +117,7 @@ Each eligible channel can remain on **BIOS / Automatic**, use a fixed **Manual P
 
 The workspace is divided into compact **Controls** and a dedicated **Curve Studio**. Each fan card can be minimized to its name, hardware, command/RPM meters, and duty bar, or hidden completely and restored through **Show hidden fans**. Curve Studio can also be minimized. Select the Global Curve or any writable fan, drag graph points or enter exact values, add or remove points for a two-to-eight-node response, choose one or two temperature inputs, and assign the result. Resetting a curve restores the default response shape while keeping its selected sources and safety limits. Names, offsets, visibility, collapse state, and curves are included in local settings, named profiles, and JSON imports/exports. The interface and implementation are original to SiR System Monitor and do not reuse third-party application code or visual assets.
 
-Fan policy runs inside the persistent sensor host, so it continues while the dashboard is minimized. Normal curve movement is rate-limited and respects a configurable safe minimum. Brief whole-snapshot delays retain the last valid fan command instead of creating a false thermal emergency. If any temperature source required by a selected curve cannot be read, that fan returns directly to BIOS/automatic control and its saved curve resumes automatically when the source recovers. A real emergency temperature still requests 100%, while the optional low-RPM recovery pulse can be disabled for zero-RPM fans or unreliable tachometers. If SiR's heartbeat genuinely expires, a sensor read remains stalled beyond its grace period, fan control is disabled, the host restarts, or the app closes normally, claimed channels return to their default firmware mode. Pump, AIO, and PSU controls are deliberately protected in V1.3.7. AMD ADLX control targets compatible Radeon RX 5000/6000/7000 GPUs with Adrenalin 22.7.1 or newer.
+Fan policy runs inside the persistent sensor host, so it continues while the dashboard is minimized. Normal curve movement is rate-limited and respects a configurable safe minimum. Brief whole-snapshot delays retain the last valid fan command instead of creating a false thermal emergency. If any temperature source required by a selected curve cannot be read, that fan returns directly to BIOS/automatic control and its saved curve resumes automatically when the source recovers. A real emergency temperature still requests 100%, while the optional low-RPM recovery pulse can be disabled for zero-RPM fans or unreliable tachometers. If SiR's heartbeat genuinely expires, a sensor read remains stalled beyond its grace period, fan control is disabled, the host restarts, or the app closes normally, claimed channels return to their default firmware mode. Pump, AIO, and PSU controls are deliberately left read-only. AMD ADLX control targets compatible Radeon RX 5000/6000/7000 GPUs with Adrenalin 22.7.1 or newer.
 
 > [!WARNING]
 > Fan control is hardware-dependent and experimental. Verify the displayed header and RPM response before relying on a curve, avoid running competing fan-control utilities, and keep firmware fan protection configured.
@@ -141,7 +126,7 @@ Fan policy runs inside the persistent sensor host, so it continues while the das
 
 Open **Diagnostics** from the dashboard's top row. The page contains six allowlisted, read-only support checks:
 
-- **System & App Report** — version, Windows, processor, memory, displays, GPU, permissions, and Electron processes
+- **System & App Report** — version, Windows, processor, memory, displays, GPU, permissions, the Rust runtime, and SiR's processes
 - **Quick Sensor Check** — built-in sensor groups, startup time, FPS support, PSU coverage, and collector memory
 - **Enhanced Hardware Check** — enhanced processor, GPU, motherboard/controller, and peripheral discovery
 - **Sensor Startup Timing** — progressive sensor availability during a fresh 12-second discovery window
@@ -193,7 +178,7 @@ Normal and Summary geometry and card order are stored separately, so resizing or
 - Font family, size, bold text, and monospace value controls
 - Celsius or Fahrenheit temperature display
 - Optional glow-effect disable switch
-- Optional settings-animation disable switch
+- Animation controls for settings, dialogs, Summary transitions, and sensor-card icons, with speed and motion intensity, mirrored to the Web Monitor
 
 ## On-screen overlay
 
@@ -265,9 +250,9 @@ Open **Settings → App Behavior → App Updates** to:
 
 1. Check for updates.
 2. Download an available update.
-3. Restart to install it.
+3. **Install and Restart**. SiR checks the downloaded installer's SHA-512 against the release's `latest.yml` before running it.
 
-Automatic startup checks can be disabled. If a release does not include the metadata needed for an in-app download, **Open Latest Release** provides a browser fallback.
+**Settings → About** lists the installed versions of SiR, LibreHardwareMonitor, the PawnIO driver, and PresentMon. Automatic startup checks can be disabled. If a release does not include the metadata needed for an in-app download, **Open Latest Release** provides a browser fallback.
 
 ## Performance controls
 
@@ -288,7 +273,7 @@ Measured on the development PC (Ryzen 7 5700X3D, RX 6800 XT) with every collecto
 
 Most of the interface's memory belongs to the graphics driver rather than SiR's own data (about 10 MB). From 2.0.2, about a minute after launch and whenever the window goes to the tray, SiR asks Windows to release start-up memory that it and its helpers no longer use, so Task Manager only counts what is actually in use. OpenGL is kept as the renderer because, on the same PC, an empty window used 68 MB with OpenGL against 165 MB with Vulkan and 224 MB with DirectX 12.
 
-The native build draws its interface directly with the GPU instead of embedding a browser engine. The Electron releases and the Tauri preview carried Chromium or WebView2 browser, renderer and GPU processes; on the same system the Tauri preview used 375 MB of private memory across 12 processes. The **APP** card can show SiR's own memory and CPU use live. These figures are from one system and will vary with hardware and the number of sensors.
+The native build draws its interface directly with the GPU instead of embedding a browser engine. The 1.x Electron releases and the Tauri preview carried Chromium or WebView2 browser, renderer and GPU processes; on the same system the Tauri preview used 375 MB of private memory across 12 processes. The **APP** card can show SiR's own memory and CPU use live. These figures are from one system and will vary with hardware and the number of sensors.
 
 ## Troubleshooting
 
@@ -298,7 +283,6 @@ The native build draws its interface directly with the GPU instead of embedding 
 - Confirm **Built-in Sensors** is enabled.
 - Give enhanced hardware discovery a moment to complete after a cold start; groups are published progressively.
 - Try **Enhanced Hardware Sensors** for compatible temperature, fan, clock, voltage, power, GPU, SMART, and controller readings.
-- If using RTSS, AIDA64, HWiNFO, or LHM shared memory, make sure that provider is running and its shared-memory output is enabled.
 - Another vendor utility may have exclusive access to a USB controller or PSU.
 - Check the [hardware support reference](./sensor-host/HARDWARE-SUPPORT.md) for direct PSU and enhanced-controller coverage.
 
@@ -308,7 +292,7 @@ The native build draws its interface directly with the GPU instead of embedding 
 <summary><strong>FPS or Frame Time is not updating</strong></summary>
 
 - FPS data appears only when an enabled source exposes it for the running application.
-- For RTSS compatibility, start RTSS/MSI Afterburner, enable the RTSS provider in SiR, and confirm RTSS is detecting the target application.
+- Without administrator access, PresentMon cannot see games started as administrator or by another account. Turning on **Enhanced Hardware Sensors** also runs SiR as administrator.
 - Check whether another overlay or capture tool is interfering with the same game or OSD source.
 
 </details>
@@ -377,47 +361,45 @@ More screenshots are available in the [Imgur album](https://imgur.com/a/pkG1Cyb)
 ### Prerequisites
 
 - Windows 10 or 11, 64-bit
-- A current Node.js LTS release and npm
+- [Rust](https://rustup.rs/) 1.95 or newer with the MSVC toolchain
 - Windows PowerShell
-- The 64-bit .NET Framework C# compiler at `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`
-- Internet access on the first sensor-host build to download the pinned LibreHardwareMonitor 0.9.6 archive
+- The 64-bit .NET Framework C# compiler at `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe` (for the sensor host)
+- [NSIS 3](https://nsis.sourceforge.io/) to build the installer
+- Internet access on the first sensor-host build, to download the pinned LibreHardwareMonitor 0.9.6, PresentMon 2.6.1, and PawnIO 2.2.0 releases (each is checked against a fixed SHA-256)
 
-### Run locally
+### Build and run
 
 ```powershell
 git clone https://github.com/KaMiKaZeE1221/SiR-System-Monitor.git
 Set-Location SiR-System-Monitor
-npm ci
-npm start
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-rust-native.ps1
+.\rust-native\target\release\sir-system-monitor-native.exe
 ```
 
-`npm start` builds the bundled sensor host before launching Electron.
+`build-rust-native.ps1` builds the sensor host, compiles the optimized app, and copies the sensor host beside it.
 
 ### Useful commands
 
 | Command | Purpose |
 |---|---|
-| `npm start` | Build the sensor host and run the app. |
-| `npm run test:sensors` | Build and run the hardware catalogue and sensor-host integration tests. |
-| `npm run test:sensors:enhanced` | Exercise the enhanced sensor path. |
-| `npm run test:sensors:startup` | Measure staged sensor startup behavior. |
-| `npm run test:layout` | Verify desktop and Web Monitor layout presets. |
-| `npm run test:diagnostics-ui` | Verify the end-user diagnostics allowlist, runner, and UI. |
-| `npm run test:version` | Verify version consistency across release files. |
-| `npm run dist:win` | Build the Windows installer and portable package. |
+| `scripts\build-rust-native.ps1` | Build the sensor host and the release app. |
+| `scripts\build-rust-native-installer.ps1` | Build the installer and its `latest.yml` into `V<version>\`. |
+| `scripts\build-sensor-host.ps1` | Build only the sensor host. |
+| `cargo test` (in `rust-native`) | Run the app's unit tests. |
+| `cargo clippy --release` (in `rust-native`) | Lint the app. |
+
+To publish a release, attach both the setup `.exe` and `latest.yml` to the GitHub release. The app reads `releases/latest/download/latest.yml`, so only the newest full release is offered to users. See [`rust-native/README.md`](./rust-native/README.md) for more detail.
 
 ### Project map
 
 ```text
-main.js           Electron main process, windows, tray, updates, and web server
-app.js            Dashboard behavior, settings, profiles, and sensor rendering
-diagnosticsCatalog.js  Allowlisted end-user diagnostic checks and fixed arguments
-sensorReader.js   Built-in collector and optional provider aggregation
-rtssReader.js     RTSS, AIDA64, HWiNFO, and LHM shared-memory compatibility
-sensor-host/      Bundled native sensor collector source and hardware registry
-overlay.*         On-screen overlay window, behavior, and styling
-scripts/          Build, test, benchmark, and release helpers
-Screenshots/      README and project screenshots
+rust-native/      The 2.x app: interface, settings, overlay, fan control, Web Monitor, updater
+rust-rewrite/     Shared Rust modules (sensor-host bridge, diagnostics, Discord) and the retired Tauri preview
+sensor-host/      Bundled C# sensor collector (LibreHardwareMonitor, PresentMon, PSU drivers) and hardware registry
+installer/        NSIS installer script
+scripts/          Build, test, and release helpers
+Screenshots/      README screenshots
+*.js, *.html      The legacy 1.x Electron app, kept for reference
 ```
 
 ## License
