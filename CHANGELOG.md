@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Tray icon clicks fixed.** A single left click on the tray icon no longer opens the menu; double-click opens SiR, and right click still shows the menu.
+
 ## 2.0.8 - 2026-12-19
 
 - **SiR keeps running when you leave a Remote Desktop session.** While no Remote Desktop client is connected, Windows gives the session no display, and drawing the window then ended the app (the watchdog's restart failed for the same reason). SiR now switches to running without a window as soon as the session disconnects, and also starts that way if it is launched while disconnected: sensors, alerts, fan control, Discord and the Web Monitor keep working. When you connect again, the window comes back on its own. If SiR ever stops unexpectedly, the reason (a panic, or a crash with the module it happened in) is now written to the log.

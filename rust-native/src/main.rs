@@ -1846,6 +1846,8 @@ fn create_tray(ctx: &egui::Context, sender: Sender<UiEvent>) -> Option<TrayHandl
     let icon = Icon::from_resource(1, Some((32, 32))).ok();
     let mut builder = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
+        // Left click does nothing; double-click opens the app and right click shows the menu.
+        .with_menu_on_left_click(false)
         .with_tooltip("SiR System Monitor");
     if let Some(icon) = icon {
         builder = builder.with_icon(icon);
