@@ -532,14 +532,16 @@ struct NativeMonitorApp {
 }
 
 impl NativeMonitorApp {
+    /// `headless`: no window exists (a disconnected Remote Desktop session), so there is
+    /// no tray icon or hotkey, which both need a window message loop.
     fn new(
-        context: &eframe::CreationContext<'_>,
+        ctx: egui::Context,
         bridge: Arc<BridgeState>,
         instance: InstanceGuard,
         watchdog: Option<watchdog::CrashWatchdog>,
         start_hidden: bool,
+        headless: bool,
     ) -> Self {
-        let ctx = context.egui_ctx.clone();
         let settings_path = platform::config_dir().join("native-settings.json");
         let settings = Settings::load(&settings_path);
 
@@ -563,8 +565,16 @@ impl NativeMonitorApp {
         );
 
         let (event_sender, ui_events) = mpsc::channel();
-        let tray = create_tray(&ctx, event_sender.clone());
-        let hotkeys = global_hotkey::GlobalHotKeyManager::new().ok();
+        let tray = if headless {
+            None
+        } else {
+            create_tray(&ctx, event_sender.clone())
+        };
+        let hotkeys = if headless {
+            None
+        } else {
+            global_hotkey::GlobalHotKeyManager::new().ok()
+        };
         {
             let sender = event_sender.clone();
             let ctx = ctx.clone();
@@ -717,6 +727,12 @@ impl NativeMonitorApp {
                     app.open_groups.insert("Monitoring");
                     app.open_sections.insert("Sensor Alerts");
                 }
+                Ok("about") => {
+                    app.dialog = None;
+                    app.settings.settings_open = true;
+                    app.open_groups.insert("About");
+                    app.open_sections.insert("Versions");
+                }
                 Ok("sources") => {
                     app.dialog = None;
                     app.settings.settings_open = true;
@@ -743,7 +759,7 @@ impl NativeMonitorApp {
             .system_theme()
             .is_none_or(|theme| theme == egui::Theme::Dark);
         let key = format!(
-            "{}|{}|{:?}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{:?}|{}|{}|{}|{}|{}|{}|{:?}",
             layout.mode,
             layout.theme,
             layout.palette,
@@ -752,7 +768,8 @@ impl NativeMonitorApp {
             layout.mono_values,
             layout.style,
             layout.disable_glow,
-            system_dark
+            system_dark,
+            layout.animations
         );
         if key != self.appearance_key {
             self.theme = Theme::from_layout(layout, system_dark);
@@ -1187,6 +1204,9 @@ impl NativeMonitorApp {
             self.minimize_hook =
                 platform::minimize_to_tray::install(&title, move || wake.request_repaint());
         }
+        for event in platform::remote_session::take_events() {
+            self.bridge.write_system_log("INFO", "Window", event);
+        }
         platform::minimize_to_tray::set_enabled(to_tray);
         if platform::minimize_to_tray::take_request() && !self.window_hidden {
             self.hide_window(ctx);
@@ -1226,6 +1246,39 @@ impl NativeMonitorApp {
             "Main",
             "SiR System Monitor completed a normal shutdown.",
         );
+    }
+
+    /// The Remote Desktop session was left. OpenGL has no display until a client connects
+    /// again, and drawing then ends the process, so this copy shuts down and starts a
+    /// windowless copy that keeps sensors, alerts, fan control and the Web Monitor running.
+    fn hand_over_to_headless(&mut self) {
+        self.bridge.write_system_log(
+            "INFO",
+            "Main",
+            "Remote Desktop session disconnected; continuing without a window until it reconnects.",
+        );
+        self.shutdown();
+        relaunch_self();
+        std::process::exit(0);
+    }
+
+    /// One pass of the background work when there is no window: what `logic` does.
+    fn headless_tick(&mut self, ctx: &egui::Context) {
+        self.receive_updates();
+        if self.instance.quit_requested() {
+            self.quit();
+        }
+        while let Ok(event) = self.ui_events.try_recv() {
+            if matches!(event, UiEvent::Quit) {
+                self.quit();
+            }
+        }
+        if let Some(since) = self.dirty_since
+            && since.elapsed() >= Duration::from_millis(800)
+        {
+            self.save_settings_now();
+        }
+        let _ = ctx;
     }
 
     fn quit(&mut self) {
@@ -1603,6 +1656,9 @@ impl NativeMonitorApp {
 
 impl eframe::App for NativeMonitorApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if platform::remote_session::take_disconnect() {
+            self.hand_over_to_headless();
+        }
         self.receive_updates();
         self.handle_events(ctx);
         self.handle_window_state(ctx);
@@ -1829,6 +1885,35 @@ fn create_tray(ctx: &egui::Context, sender: Sender<UiEvent>) -> Option<TrayHandl
     Some(TrayHandles { _icon: tray })
 }
 
+/// Versions of the bundled components, read once from their files.
+pub(crate) struct ComponentVersions {
+    pub lhm: Option<String>,
+    pub present_mon: Option<String>,
+}
+
+pub(crate) fn component_versions() -> &'static ComponentVersions {
+    static VERSIONS: std::sync::OnceLock<ComponentVersions> = std::sync::OnceLock::new();
+    VERSIONS.get_or_init(|| {
+        let directory = sensor_host_directory();
+        let read = |file: &str| {
+            directory
+                .as_ref()
+                .and_then(|directory| platform::file_product_version(&directory.join(file)))
+        };
+        ComponentVersions {
+            lhm: read("LibreHardwareMonitorLib.dll"),
+            // PresentMon.exe has no version resource; this is the build the sensor-host
+            // build script downloads (scripts/build-sensor-host.ps1).
+            present_mon: read("PresentMon.exe").or_else(|| {
+                directory
+                    .as_ref()
+                    .filter(|directory| directory.join("PresentMon.exe").is_file())
+                    .map(|_| "2.6.1".to_owned())
+            }),
+        }
+    })
+}
+
 fn sensor_host_directory() -> Option<PathBuf> {
     if let Some(directory) = platform::executable_dir() {
         for candidate in [directory.join("sensor-host"), directory.clone()] {
@@ -1870,12 +1955,13 @@ fn main() -> eframe::Result {
     }
 
     let elevation_attempted = has("--sir-elevation-relaunch-attempted");
+    let handoff = has("--sir-session-handoff");
     let install_driver = has("--sir-install-hardware-access-driver");
     let startup_launch = has("--sir-startup");
 
     // An elevated relaunch can briefly overlap the exiting parent.
     let mut instance = InstanceGuard::acquire();
-    if instance.is_none() && elevation_attempted {
+    if instance.is_none() && (elevation_attempted || handoff) {
         for _ in 0..50 {
             thread::sleep(Duration::from_millis(100));
             instance = InstanceGuard::acquire();
@@ -1944,6 +2030,14 @@ fn run(
         bridge.watchdog_log_path().as_deref(),
     )
     .ok();
+    install_panic_log(bridge.watchdog_log_path());
+    if let Some(path) = bridge.watchdog_log_path() {
+        platform::install_crash_log(path);
+    }
+    if platform::remote_session::is_disconnected_now() {
+        run_headless(bridge, instance, watchdog, true);
+        return Ok(());
+    }
     let start_hidden = bridge.start_minimized();
     let software_rendering = bridge
         .invoke("app-behavior:get", Vec::new())
@@ -1982,19 +2076,100 @@ fn run(
         },
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "SiR System Monitor Native",
         options,
         Box::new(move |context| {
             Ok(Box::new(NativeMonitorApp::new(
-                context,
+                context.egui_ctx.clone(),
                 bridge,
                 instance,
                 watchdog,
                 start_hidden,
+                false,
             )))
         }),
-    )
+    );
+    // The window could not be created (or drawing failed) because the Remote Desktop
+    // session was just left: come back as a windowless copy instead of staying closed.
+    if result.is_err() {
+        thread::sleep(Duration::from_secs(2));
+        if platform::remote_session::is_disconnected_now() {
+            relaunch_self();
+        }
+    }
+    result
+}
+
+/// Starts a new copy of SiR (used to switch between windowless and windowed running).
+/// It waits for this copy to exit before taking over.
+fn relaunch_self() {
+    if let Ok(exe) = std::env::current_exe() {
+        let mut command = std::process::Command::new(exe);
+        command.arg("--sir-session-handoff");
+        if let Some(dir) = platform::executable_dir() {
+            command.current_dir(dir);
+        }
+        let _ = command.spawn();
+    }
+}
+
+/// Runs SiR without any window while this Remote Desktop session is disconnected (a
+/// window cannot be created then). When a client connects, a normal copy takes over.
+fn run_headless(
+    bridge: Arc<BridgeState>,
+    instance: InstanceGuard,
+    watchdog: Option<watchdog::CrashWatchdog>,
+    start_hidden: bool,
+) {
+    bridge.write_system_log(
+        "INFO",
+        "Main",
+        "No Remote Desktop client is connected; running without a window (sensors, alerts, fan control and the Web Monitor keep running).",
+    );
+    let ctx = egui::Context::default();
+    let mut app = NativeMonitorApp::new(ctx.clone(), bridge, instance, watchdog, start_hidden, true);
+    loop {
+        app.headless_tick(&ctx);
+        if !platform::remote_session::is_disconnected_now() {
+            app.bridge.write_system_log(
+                "INFO",
+                "Main",
+                "Remote Desktop session connected; reopening the window.",
+            );
+            app.shutdown();
+            relaunch_self();
+            std::process::exit(0);
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Writes a panic (the app is built with panic = "abort", so a panic ends it) to the
+/// readable log, so an unexpected close can be traced.
+fn install_panic_log(log_path: Option<std::path::PathBuf>) {
+    let Some(log_path) = log_path else {
+        return;
+    };
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let location = info
+            .location()
+            .map(|l| format!(" at {}:{}", l.file(), l.line()))
+            .unwrap_or_default();
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic".to_owned());
+        let stamp = bridge::current_log_timestamp();
+        if let Ok(mut file) = std::fs::OpenOptions::new().append(true).create(true).open(&log_path) {
+            use std::io::Write as _;
+            let _ = writeln!(file, "[{stamp}] [ERROR] [Main] SiR System Monitor stopped unexpectedly: {message}{location}");
+        }
+        previous(info);
+    }));
 }
 
 #[cfg(test)]

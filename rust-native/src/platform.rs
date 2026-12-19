@@ -366,6 +366,12 @@ pub mod minimize_to_tray {
             _: usize,
             _: usize,
         ) -> LRESULT {
+            if message == super::remote_session::WM_WTSSESSION_CHANGE {
+                super::remote_session::handle(wparam as u32);
+                if let Some(wake) = WAKE.get() {
+                    wake();
+                }
+            }
             if message == WM_SYSCOMMAND
                 && (wparam & 0xFFF0) == SC_MINIMIZE as usize
                 && ENABLED.load(Ordering::Relaxed)
@@ -383,6 +389,7 @@ pub mod minimize_to_tray {
         };
         let _ = WAKE.set(Box::new(wake));
         unsafe { SetWindowSubclass(hwnd, Some(intercept), 0x5153, 0) };
+        super::remote_session::register(hwnd);
         true
     }
 
@@ -390,6 +397,276 @@ pub mod minimize_to_tray {
     pub fn install(_title: &str, _wake: impl Fn() + Send + Sync + 'static) -> bool {
         true
     }
+}
+
+/// Remote Desktop disconnects. When an RDP session is left (disconnected, not signed
+/// out) the session loses its display, and OpenGL calls on our windows fail; eframe
+/// unwraps those failures and the app ends. Nothing can be seen while disconnected
+/// anyway, so our visible windows are hidden (eframe skips painting hidden windows)
+/// and shown again, without taking focus, when a session connects.
+pub mod remote_session {
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    pub const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
+    const WTS_CONSOLE_CONNECT: u32 = 0x1;
+    const WTS_CONSOLE_DISCONNECT: u32 = 0x2;
+    const WTS_REMOTE_CONNECT: u32 = 0x3;
+    const WTS_REMOTE_DISCONNECT: u32 = 0x4;
+
+    static DISCONNECTED: AtomicBool = AtomicBool::new(false);
+    static DISCONNECT_PENDING: AtomicBool = AtomicBool::new(false);
+    /// Windows we hid, as raw handles, to show again on reconnect.
+    static HIDDEN: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+    /// Connect/disconnect events for the activity log, taken by the app.
+    static EVENTS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+    /// True once after a disconnect was seen; the app then hands over to a windowless copy.
+    pub fn take_disconnect() -> bool {
+        DISCONNECT_PENDING.swap(false, Ordering::Relaxed)
+    }
+
+    /// Whether this process's session currently has no client connected.
+    #[cfg(windows)]
+    pub fn is_disconnected_now() -> bool {
+        #[cfg(debug_assertions)]
+        if let Some(flag) = std::env::var_os("SIR_TEST_DISCONNECTED_FILE") {
+            return std::path::Path::new(&flag).exists();
+        }
+        use windows_sys::Win32::System::RemoteDesktop::{
+            WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSConnectState, WTSDisconnected,
+            WTSFreeMemory, WTSQuerySessionInformationW,
+        };
+        let mut buffer: windows_sys::core::PWSTR = std::ptr::null_mut();
+        let mut bytes = 0u32;
+        let ok = unsafe {
+            WTSQuerySessionInformationW(
+                WTS_CURRENT_SERVER_HANDLE,
+                WTS_CURRENT_SESSION,
+                WTSConnectState,
+                &mut buffer,
+                &mut bytes,
+            )
+        };
+        if ok == 0 || buffer.is_null() {
+            return false;
+        }
+        let state = unsafe { *(buffer as *const i32) };
+        unsafe { WTSFreeMemory(buffer as _) };
+        state == WTSDisconnected
+    }
+
+    #[cfg(not(windows))]
+    pub fn is_disconnected_now() -> bool {
+        false
+    }
+
+    pub fn take_events() -> Vec<&'static str> {
+        std::mem::take(&mut *EVENTS.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    #[cfg(windows)]
+    pub fn register(hwnd: windows_sys::Win32::Foundation::HWND) {
+        use windows_sys::Win32::System::RemoteDesktop::{
+            NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification,
+        };
+        unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) };
+    }
+
+    #[cfg(windows)]
+    pub fn handle(event: u32) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow,
+        };
+        // No lock may be held while windows are shown or hidden: ShowWindow runs the
+        // window procedure, which can run the app, which takes these locks.
+        let note = |text: &'static str| {
+            EVENTS.lock().unwrap_or_else(|e| e.into_inner()).push(text);
+        };
+        match event {
+            WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT => {
+                if DISCONNECTED.swap(true, Ordering::Relaxed) {
+                    return;
+                }
+                let visible = super::own_top_level_windows()
+                    .into_iter()
+                    .filter(|hwnd| unsafe { IsWindowVisible(*hwnd) } != 0)
+                    .collect::<Vec<_>>();
+                *HIDDEN.lock().unwrap_or_else(|e| e.into_inner()) =
+                    visible.iter().map(|hwnd| *hwnd as isize).collect();
+                DISCONNECT_PENDING.store(true, Ordering::Relaxed);
+                note("Remote Desktop session disconnected; switching to running without a window.");
+                for hwnd in visible {
+                    unsafe { ShowWindow(hwnd, SW_HIDE) };
+                }
+            }
+            WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT => {
+                if !DISCONNECTED.swap(false, Ordering::Relaxed) {
+                    return;
+                }
+                let hidden = std::mem::take(&mut *HIDDEN.lock().unwrap_or_else(|e| e.into_inner()));
+                note("Session connected; windows shown again.");
+                for hwnd in hidden {
+                    unsafe { ShowWindow(hwnd as _, SW_SHOWNOACTIVATE) };
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(not(windows))]
+    pub fn handle(_event: u32) {}
+}
+
+/// The ProductVersion text of a file (such as "0.9.7-pre795"), without any "+commit" suffix.
+#[cfg(windows)]
+pub fn file_product_version(path: &std::path::Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+    };
+    let wide_path = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<u16>>();
+    let wide = |text: &str| text.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let size = unsafe { GetFileVersionInfoSizeW(wide_path.as_ptr(), std::ptr::null_mut()) };
+    if size == 0 {
+        return None;
+    }
+    let mut data = vec![0u8; size as usize];
+    if unsafe { GetFileVersionInfoW(wide_path.as_ptr(), 0, size, data.as_mut_ptr().cast()) } == 0 {
+        return None;
+    }
+    let mut pointer: *mut core::ffi::c_void = std::ptr::null_mut();
+    let mut length = 0u32;
+    let translation = if unsafe {
+        VerQueryValueW(
+            data.as_ptr().cast(),
+            wide("\\VarFileInfo\\Translation").as_ptr(),
+            &mut pointer,
+            &mut length,
+        )
+    } != 0
+        && length >= 4
+    {
+        let pair = unsafe { std::slice::from_raw_parts(pointer as *const u16, 2) };
+        format!("{:04x}{:04x}", pair[0], pair[1])
+    } else {
+        "040904b0".to_owned()
+    };
+    let key = wide(&format!("\\StringFileInfo\\{translation}\\ProductVersion"));
+    if unsafe { VerQueryValueW(data.as_ptr().cast(), key.as_ptr(), &mut pointer, &mut length) } == 0
+        || length == 0
+    {
+        return None;
+    }
+    let text = unsafe { std::slice::from_raw_parts(pointer as *const u16, length as usize) };
+    let text = String::from_utf16_lossy(text);
+    let text = text.trim_end_matches('\0');
+    Some(text.split('+').next().unwrap_or(text).trim().to_owned()).filter(|v| !v.is_empty())
+}
+
+#[cfg(not(windows))]
+pub fn file_product_version(_path: &std::path::Path) -> Option<String> {
+    None
+}
+
+/// Records native crashes (access violations and other unhandled exceptions, which do
+/// not go through the panic hook) in the readable log with the faulting module.
+#[cfg(windows)]
+pub fn install_crash_log(log_path: std::path::PathBuf) {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::{
+        Foundation::HMODULE,
+        System::{
+            Diagnostics::Debug::{EXCEPTION_POINTERS, SetUnhandledExceptionFilter},
+            LibraryLoader::{
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                GetModuleFileNameW, GetModuleHandleExW,
+            },
+        },
+    };
+    static PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
+    unsafe extern "system" fn filter(info: *const EXCEPTION_POINTERS) -> i32 {
+        if let Some(path) = PATH.get()
+            && !info.is_null()
+        {
+            let record = unsafe { (*info).ExceptionRecord };
+            if !record.is_null() {
+                let code = unsafe { (*record).ExceptionCode } as u32;
+                let address = unsafe { (*record).ExceptionAddress } as usize;
+                let mut module: HMODULE = std::ptr::null_mut();
+                let mut name = String::from("unknown module");
+                let found = unsafe {
+                    GetModuleHandleExW(
+                        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                            | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                        address as *const u16,
+                        &mut module,
+                    )
+                };
+                if found != 0 {
+                    let mut buffer = [0u16; 260];
+                    let n = unsafe { GetModuleFileNameW(module, buffer.as_mut_ptr(), 260) } as usize;
+                    let full = String::from_utf16_lossy(&buffer[..n]);
+                    name = full.rsplit(['\\', '/']).next().unwrap_or(&full).to_owned();
+                    name = format!("{name}+0x{:x}", address - module as usize);
+                }
+                if let Ok(mut file) =
+                    std::fs::OpenOptions::new().append(true).create(true).open(path)
+                {
+                    use std::io::Write as _;
+                    let _ = writeln!(
+                        file,
+                        "[{}] [ERROR] [Main] SiR System Monitor crashed: exception 0x{code:08X} in {name}.",
+                        crate::bridge::current_log_timestamp()
+                    );
+                }
+            }
+        }
+        0 // EXCEPTION_CONTINUE_SEARCH
+    }
+    let _ = PATH.set(log_path);
+    unsafe { SetUnhandledExceptionFilter(Some(filter)) };
+}
+
+#[cfg(not(windows))]
+pub fn install_crash_log(_log_path: std::path::PathBuf) {}
+
+/// Visible-or-not top-level windows owned by this process that have a title (the main
+/// window and the overlay; not IME or helper windows).
+#[cfg(windows)]
+fn own_top_level_windows() -> Vec<windows_sys::Win32::Foundation::HWND> {
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM},
+        UI::WindowsAndMessaging::{EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId},
+    };
+    unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> i32 {
+        let found = unsafe { &mut *(data as *mut Vec<HWND>) };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid == std::process::id()
+            && unsafe { GetWindowTextLengthW(hwnd) } > 0
+        {
+            let mut title = [0u16; 32];
+            let n = unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::GetWindowTextW(hwnd, title.as_mut_ptr(), 32)
+            }
+            .max(0) as usize;
+            let text = String::from_utf16_lossy(&title[..n]);
+            if text.starts_with("SiR") {
+                found.push(hwnd);
+            }
+        }
+        1
+    }
+    let mut found: Vec<HWND> = Vec::new();
+    unsafe { EnumWindows(Some(visit), &mut found as *mut _ as LPARAM) };
+    found
 }
 
 /// Finds this process's top-level window with exactly the given title.

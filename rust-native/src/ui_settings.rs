@@ -44,6 +44,11 @@ const GROUPS: &[(&str, &str, &str)] = &[
         icon::WINDOW_STACK,
         "Startup, system tray and application updates",
     ),
+    (
+        "About",
+        icon::INFO_CIRCLE,
+        "Versions of SiR and the components it uses",
+    ),
 ];
 
 /// (group, section, icon, search keywords)
@@ -180,6 +185,12 @@ const SECTIONS: &[(&str, &str, &str, &str)] = &[
         icon::CLOUD_ARROW_DOWN_FILL,
         "update version release github auto-check",
     ),
+    (
+        "About",
+        "Versions",
+        icon::INFO_CIRCLE_FILL,
+        "about version librehardwaremonitor lhm pawnio presentmon driver",
+    ),
 ];
 
 /// Visible Sensors switches, in the Electron order.
@@ -274,7 +285,7 @@ fn note_gap(ui: &mut Ui) {
 
 impl NativeMonitorApp {
     pub(crate) fn settings_panel(&mut self, ui: &mut Ui) {
-        let theme = self.theme.clone();
+        let theme = self.theme.for_settings();
         // Right edge line like the Electron sidebar border.
         let full = ui.max_rect();
         ui.painter().line_segment(
@@ -459,7 +470,12 @@ impl NativeMonitorApp {
     fn settings_header(&mut self, ui: &mut Ui, theme: &Theme, width: f32) {
         egui::Frame::new()
             .fill(if theme.dark {
-                Color32::from_rgb(0x0e, 0x17, 0x11)
+                // `.sidebar .sidebar-header`: settings accent tinted over the panel colour.
+                let base = Color32::from_rgb(0x0b, 0x0b, 0x0b);
+                let t = 0.07;
+                let c = |x: u8, y: u8| (x as f32 * t + y as f32 * (1.0 - t)).round() as u8;
+                let a = theme.accent;
+                Color32::from_rgb(c(a.r(), base.r()), c(a.g(), base.g()), c(a.b(), base.b()))
             } else {
                 theme.panel_card
             })
@@ -764,6 +780,7 @@ impl NativeMonitorApp {
             "Performance" => self.section_performance(ui, theme),
             "Recovery & Logging" => self.section_logging(ui, theme),
             "App Updates" => self.section_updates(ui, theme),
+            "Versions" => self.section_about(ui, theme),
             _ => {}
         }
     }
@@ -3260,6 +3277,83 @@ impl NativeMonitorApp {
             theme,
             "Logs include startup and hardware context, sensor discovery milestones, collector/FPS/provider state, slow-read warnings, recovery actions, and important web, overlay, fan-control, profile, settings, and diagnostic activity. Live sensor values are not written every refresh. Logs rotate automatically at 5 MB. SiR first uses a Logs folder beside the installed executable; if Windows blocks writes there, it reports and uses the per-user app-data Logs folder instead.",
         );
+    }
+
+    fn section_about(&mut self, ui: &mut Ui, theme: &Theme) {
+        let components = crate::component_versions();
+        let pawn_io = match self.hardware_access["version"].as_str() {
+            Some(version) if !version.is_empty() => version
+                .strip_suffix(".0")
+                .filter(|short| short.matches('.').count() >= 2)
+                .unwrap_or(version)
+                .to_owned(),
+            _ => "Not installed".to_owned(),
+        };
+        let bundled = self.hardware_access["bundledVersion"].as_str().unwrap_or("").to_owned();
+        let rows: [(&str, String, String); 4] = [
+            (
+                "SiR System Monitor",
+                env!("CARGO_PKG_VERSION").to_owned(),
+                "This app".to_owned(),
+            ),
+            (
+                "LibreHardwareMonitor",
+                components.lhm.clone().unwrap_or_else(|| "Not found".into()),
+                "Hardware sensor library used by the sensor host".to_owned(),
+            ),
+            (
+                "PawnIO driver",
+                pawn_io,
+                if bundled.is_empty() {
+                    "Low-level hardware access driver".to_owned()
+                } else {
+                    format!("Low-level hardware access driver; SiR includes {bundled}")
+                },
+            ),
+            (
+                "PresentMon",
+                components.present_mon.clone().unwrap_or_else(|| "Not found".into()),
+                "FPS and frame time capture".to_owned(),
+            ),
+        ];
+        let width = ui.available_width();
+        for (name, version, detail) in rows {
+            egui::Frame::new()
+                .fill(kit::card_fill(theme))
+                .stroke(Stroke::new(1.0, kit::card_border(theme)))
+                .corner_radius(10)
+                .inner_margin(egui::Margin::symmetric(12, 9))
+                .show(ui, |ui| {
+                    ui.set_width(width - 24.0);
+                    let inner = width - 24.0;
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(inner - 130.0);
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.label(
+                                RichText::new(name)
+                                    .font(kit::bold(theme, 13.0))
+                                    .color(theme.text),
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(detail)
+                                        .font(kit::medium(theme, 11.5))
+                                        .color(kit::secondary(theme)),
+                                )
+                                .wrap(),
+                            );
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(version)
+                                    .font(kit::bold(theme, 13.0))
+                                    .color(theme.accent_light),
+                            );
+                        });
+                    });
+                });
+        }
     }
 
     fn section_updates(&mut self, ui: &mut Ui, theme: &Theme) {

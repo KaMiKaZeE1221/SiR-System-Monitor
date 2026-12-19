@@ -26,9 +26,9 @@ tauri-plugin-global-shortcut = "2.4.1"
 tauri-plugin-single-instance = "2.3.7"
 thiserror = "2.0"
 tiny_http = "0.12"
-ureq = { version = "2.12", features = ["json"] }
-zip = { version = "2.4", default-features = false, features = ["deflate"] }
-windows-sys = { version = "0.61", features = [
+ureq = { version = "3.6", features = ["json"] }
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_System_ProcessStatus",

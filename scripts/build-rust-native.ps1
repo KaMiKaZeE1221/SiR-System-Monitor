@@ -24,6 +24,9 @@ if ($LASTEXITCODE -ne 0) {
 $profile = if ($Debug) { 'debug' } else { 'release' }
 $outputDirectory = Join-Path $repoRoot "rust-native\target\$profile"
 $sensorOutput = Join-Path $outputDirectory 'sensor-host'
+if (Test-Path -LiteralPath $sensorOutput) {
+    Remove-Item -LiteralPath $sensorOutput -Recurse -Force
+}
 New-Item -ItemType Directory -Force -Path $sensorOutput | Out-Null
 Copy-Item -Path (Join-Path $repoRoot 'sensor-host\bin\*') -Destination $sensorOutput -Recurse -Force
 

@@ -28,10 +28,10 @@ The enhanced-hardware package also includes the official PawnIO 2.2.0 driver ins
 
 The direct digital PSU readers are original telemetry-only implementations based on publicly documented USB/PMBus protocol behavior. The primary technical references and supported USB IDs are listed in `HARDWARE-SUPPORT.md`; no liquidctl or Linux kernel code is bundled with the app.
 
-Vendor-neutral native FPS and frame-time capture uses the official Intel PresentMon 2.4.1 x64 console binary. It is bundled as a hidden sensor-host component and is not installed as a separate application or service. GPU-duration and input tracking remain disabled to reduce overhead; display-duration tracking is enabled automatically for AMD/hybrid presentation paths where displayed-frame timing is required.
+Vendor-neutral native FPS and frame-time capture uses the official Intel PresentMon 2.6.1 x64 console binary. It is bundled as a hidden sensor-host component and is not installed as a separate application or service. GPU-duration and input tracking remain disabled to reduce overhead; display-duration tracking is enabled automatically for AMD/hybrid presentation paths where displayed-frame timing is required.
 
 - Project and source: https://github.com/GameTechDev/PresentMon
-- Release: https://github.com/GameTechDev/PresentMon/releases/tag/v2.4.1
+- Release: https://github.com/GameTechDev/PresentMon/releases/tag/v2.6.1
 - License: MIT
-- Packaged executable SHA-256: `D74183E7AE630F72CD3690BE0373ECBFDC6CBB86578148AAB8FA2A7166068F34`
+- Packaged executable SHA-256: `809C339627136CB618B1C702A330045614D90BED42A9A4C74F0D817D8142845A`
 - Publisher signature: Intel Corporation

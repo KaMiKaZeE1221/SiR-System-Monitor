@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.8 - 2026-12-19
+
+- **SiR keeps running when you leave a Remote Desktop session.** While no Remote Desktop client is connected, Windows gives the session no display, and drawing the window then ended the app (the watchdog's restart failed for the same reason). SiR now switches to running without a window as soon as the session disconnects, and also starts that way if it is launched while disconnected: sensors, alerts, fan control, Discord and the Web Monitor keep working. When you connect again, the window comes back on its own. If SiR ever stops unexpectedly, the reason (a panic, or a crash with the module it happened in) is now written to the log.
+- **Bundled components updated to their latest stable releases:** PresentMon 2.4.1 → 2.6.1 (FPS and frame time capture), the egui/eframe interface library 0.38.0 → 0.38.1, and the ureq (downloads and update checks), zip (support bundles), windows-sys and sha2 libraries to their current major versions. LibreHardwareMonitor stays on 0.9.6, its latest stable release, and PawnIO 2.2.0 and the AMD ADLX fan-control wrapper are already current.
+- **New Settings → About section** showing the versions of SiR System Monitor, LibreHardwareMonitor, the installed PawnIO driver (and the version SiR includes) and PresentMon.
+- **Animations settings now take effect straight away.** The switches, Animation speed and Motion intensity were saved but the app kept using the values it started with until it was restarted.
+- **The Control Panel follows your theme colour.** The Control Panel header and the open category headers used a fixed green; they now use the Settings Accent and Icon colours, which change with the theme, as they did in the Electron version.
+
 ## 2.0.7 - 2026-12-19
 
 - **Appearance → Animations is back, and every switch now works in the app.** Settings groups and sections slide open and closed, dialogs and menus fade and slide in, dropdowns open with a short reveal, switching between Dashboard and Summary animates the cards, and card and settings icons pulse when you hover over them. Speed (Calm, Standard, Lively) and Intensity (Gentle, Balanced, Expressive) use the same timings as the Web Monitor. Animations are on by default.

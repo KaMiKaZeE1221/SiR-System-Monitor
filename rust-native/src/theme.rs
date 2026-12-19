@@ -292,6 +292,26 @@ impl Theme {
         theme
     }
 
+    /// The Control Panel sidebar draws with the Settings palette: Electron sets `--accent` to
+    /// the Settings Accent Color and `--accent-light` to the Settings Icon Color inside `.sidebar`.
+    pub fn for_settings(&self) -> Self {
+        let mut theme = self.clone();
+        let mix = |a: Color32, b: Color32, t: f32| {
+            let c = |x: u8, y: u8| (x as f32 * t + y as f32 * (1.0 - t)).round() as u8;
+            Color32::from_rgb(c(a.r(), b.r()), c(a.g(), b.g()), c(a.b(), b.b()))
+        };
+        theme.accent = self.settings_accent;
+        theme.accent_light = self.settings_icon;
+        theme.icon = self.settings_icon;
+        theme.tint = self.settings_accent.gamma_multiply(0.16);
+        theme.panel_card_open = if self.dark {
+            mix(self.settings_accent, self.panel_card, 0.12)
+        } else {
+            self.settings_accent.gamma_multiply(0.12)
+        };
+        theme
+    }
+
     pub fn px(&self, value: f32) -> f32 {
         (value * self.scale).round()
     }

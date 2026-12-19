@@ -20,7 +20,7 @@ $outputRoot = Join-Path $hostRoot 'bin'
 $objectRoot = Join-Path $hostRoot 'obj\lhm-v0.9.6'
 $archivePath = Join-Path $objectRoot 'LibreHardwareMonitor.zip'
 $pawnIoInstallerCachePath = Join-Path $objectRoot 'PawnIO_setup-2.2.0.exe'
-$presentMonCachePath = Join-Path $objectRoot 'PresentMon-2.4.1-x64.exe'
+$presentMonCachePath = Join-Path $objectRoot 'PresentMon-2.6.1-x64.exe'
 $adlxWrapperCachePath = Join-Path $objectRoot 'ADLXWrapper.dll'
 $adlxBindingsCachePath = Join-Path $objectRoot 'ADLXCSharpBind.dll'
 $extractRoot = Join-Path $objectRoot 'unpacked'
@@ -40,8 +40,8 @@ $downloadUrl = 'https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/rel
 $expectedHash = '086D9F1B5A99E643EDC2CFAAAC16051685B551E4C5AC0B32A57C58C0E529C001'
 $pawnIoInstallerUrl = 'https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe'
 $pawnIoInstallerExpectedHash = '1F519A22E47187F70A1379A48CA604981C4FCF694F4E65B734AAA74A9FBA3032'
-$presentMonUrl = 'https://github.com/GameTechDev/PresentMon/releases/download/v2.4.1/PresentMon-2.4.1-x64.exe'
-$presentMonExpectedHash = 'D74183E7AE630F72CD3690BE0373ECBFDC6CBB86578148AAB8FA2A7166068F34'
+$presentMonUrl = 'https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe'
+$presentMonExpectedHash = '809C339627136CB618B1C702A330045614D90BED42A9A4C74F0D817D8142845A'
 $adlxSourceCommit = '2bb7729a935b7acc600dfce3a5b6340b6bddb9b1'
 $adlxWrapperUrl = "https://raw.githubusercontent.com/Rem0o/FanControl.ADLX/$adlxSourceCommit/Dlls/ADLXWrapper.dll"
 $adlxBindingsUrl = "https://raw.githubusercontent.com/Rem0o/FanControl.ADLX/$adlxSourceCommit/Dlls/ADLXCSharpBind.dll"
@@ -140,6 +140,9 @@ if (Test-Path -LiteralPath $resolvedExtractRoot) {
 }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [System.IO.Compression.ZipFile]::ExtractToDirectory($archivePath, $resolvedExtractRoot)
+# Remove the previous LibreHardwareMonitor dependencies first: its dependency set changes
+# between versions.
+Get-ChildItem -LiteralPath $outputRoot -Filter '*.dll' | Remove-Item -Force
 Get-ChildItem -LiteralPath $extractRoot -Filter '*.dll' | Copy-Item -Destination $outputRoot -Force
 $staleAdlxBindingsPath = Join-Path $outputRoot 'ADLXBindings.dll'
 if (Test-Path -LiteralPath $staleAdlxBindingsPath) {

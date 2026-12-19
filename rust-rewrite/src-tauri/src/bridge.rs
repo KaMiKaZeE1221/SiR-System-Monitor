@@ -837,7 +837,7 @@ fn gpu_acceleration_disabled_by_environment() -> bool {
 }
 
 #[cfg(windows)]
-fn current_log_timestamp() -> String {
+pub(crate) fn current_log_timestamp() -> String {
     unsafe {
         let mut time: SYSTEMTIME = std::mem::zeroed();
         GetLocalTime(&mut time);
@@ -855,7 +855,7 @@ fn current_log_timestamp() -> String {
 }
 
 #[cfg(not(windows))]
-fn current_log_timestamp() -> String {
+pub(crate) fn current_log_timestamp() -> String {
     format!("+{}s", Instant::now().elapsed().as_secs())
 }
 
@@ -897,12 +897,14 @@ pub fn check_for_updates() -> Result<Value, String> {
     let fallback_url = "https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest";
     let response =
         ureq::get("https://api.github.com/repos/KaMiKaZeE1221/SiR-System-Monitor/releases/latest")
-            .set("User-Agent", crate::branding::USER_AGENT)
-            .set("Accept", "application/vnd.github+json")
+            .header("User-Agent", crate::branding::USER_AGENT)
+            .header("Accept", "application/vnd.github+json")
             .call()
             .map_err(|error| format!("Update check failed: {error}"))?;
+    let mut response = response;
     let release: Value = response
-        .into_json()
+        .body_mut()
+        .read_json()
         .map_err(|error| format!("Update response was invalid: {error}"))?;
     let latest = release
         .get("tag_name")

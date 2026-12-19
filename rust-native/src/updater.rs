@@ -80,11 +80,11 @@ pub fn check() -> Result<Value, String> {
     let current = env!("CARGO_PKG_VERSION");
     let release_page = format!("https://github.com/{REPOSITORY}/releases/latest");
     let response = ureq::get(&release_url("latest.yml"))
-        .set("User-Agent", USER_AGENT)
+        .header("User-Agent", USER_AGENT)
         .call();
     let text = match response {
-        Ok(response) => response.into_string().map_err(|error| format!("Update check failed: {error}"))?,
-        Err(ureq::Error::Status(404, _)) => {
+        Ok(mut response) => response.body_mut().read_to_string().map_err(|error| format!("Update check failed: {error}"))?,
+        Err(ureq::Error::StatusCode(404)) => {
             return Err("The latest release has no latest.yml, so it can't be installed from here. Use Open Latest Release.".into());
         }
         Err(error) => return Err(format!("Update check failed: {error}")),
@@ -92,11 +92,11 @@ pub fn check() -> Result<Value, String> {
     let latest = parse_latest_yml(&text).ok_or("The latest release's latest.yml could not be read.")?;
     // Release notes are optional; the API can be rate limited.
     let release = ureq::get(&format!("https://api.github.com/repos/{REPOSITORY}/releases/latest"))
-        .set("User-Agent", USER_AGENT)
-        .set("Accept", "application/vnd.github+json")
+        .header("User-Agent", USER_AGENT)
+        .header("Accept", "application/vnd.github+json")
         .call()
         .ok()
-        .and_then(|response| response.into_json::<Value>().ok())
+        .and_then(|mut response| response.body_mut().read_json::<Value>().ok())
         .unwrap_or(Value::Null);
     let update_available = is_newer(current, &latest.version);
     Ok(json!({
@@ -131,10 +131,10 @@ pub fn download(status: &Value, progress: Arc<AtomicU64>) -> Result<PathBuf, Str
     let target = directory.join(name);
     let partial = directory.join(format!("{name}.part"));
     let response = ureq::get(url)
-        .set("User-Agent", USER_AGENT)
+        .header("User-Agent", USER_AGENT)
         .call()
         .map_err(|error| format!("Download failed: {error}"))?;
-    let mut reader = response.into_reader();
+    let mut reader = response.into_body().into_reader();
     let mut file = File::create(&partial).map_err(|error| format!("Couldn't save the installer: {error}"))?;
     let mut hasher = Sha512::new();
     let mut buffer = vec![0u8; 256 * 1024];
