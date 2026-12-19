@@ -1,6 +1,6 @@
 [package]
 name = "sir-system-monitor-native"
-version = "2.0.8"
+version = "2.0.9"
 description = "SiR System Monitor native Rust desktop application"
 authors = ["SiR_KaMiKaZeE"]
 edition = "2024"

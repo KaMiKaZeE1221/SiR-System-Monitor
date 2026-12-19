@@ -2,7 +2,7 @@
   <h1>SiR System Monitor</h1>
   <p><strong>Real-time hardware monitoring for Windows, your desktop, your overlay, and your browser.</strong></p>
   <p>
-    <a href="https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest"><img alt="Version 2.0.8" src="https://img.shields.io/badge/version-2.0.8-f97316?style=for-the-badge"></a>
+    <a href="https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest"><img alt="Version 2.0.9" src="https://img.shields.io/badge/version-2.0.9-f97316?style=for-the-badge"></a>
     <a href="#requirements"><img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&amp;logo=windows"></a>
     <a href="./LICENSE.txt"><img alt="GNU GPL v3" src="https://img.shields.io/badge/license-GPL--3.0-3DA639?style=for-the-badge"></a>
   </p>
@@ -40,7 +40,11 @@ SiR draws its interface natively with the GPU instead of embedding a browser eng
 
 Sensor groups include **FPS, CPU, GPU, Memory, PSU, Fans, Network, Ping, Drives, App, and Other**. FPS, generated-FPS, and frame-time values appear when an enabled source provides them. Generated FPS requires the game or display driver to expose an explicit generated-frame type to the bundled PresentMon collector; unsupported paths are left at zero rather than estimated.
 
-## What's new in 2.0.8
+## What's new in 2.0.9
+
+- **Tray icon clicks fixed.** A single left click on the tray icon no longer opens the menu; double-click opens SiR, and right click still shows the menu.
+
+### 2.0.8
 
 - **Keeps running when you leave a Remote Desktop session.** While no Remote Desktop client is connected, SiR keeps collecting sensors, serving the Web Monitor, logging, and running fan control in the background, and brings its window back when you reconnect.
 - **New Settings → About section** showing the versions of SiR, LibreHardwareMonitor, the installed PawnIO driver, and PresentMon.

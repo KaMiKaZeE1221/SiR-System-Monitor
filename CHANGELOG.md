@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.9 - 2026-12-20
 
 - **Tray icon clicks fixed.** A single left click on the tray icon no longer opens the menu; double-click opens SiR, and right click still shows the menu.
 
