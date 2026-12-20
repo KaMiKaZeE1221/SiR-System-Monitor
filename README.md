@@ -44,6 +44,7 @@ Sensor groups include **FPS, CPU, GPU, Memory, PSU, Fans, Network, Ping, Drives,
 
 - **Saved fan curves.** Fan Control has a new **Saved Curves** card, between Controls and Curve Studio. Type a name and press **Save current curve** to keep the global curve (its points, temperature sources, safe minimum, hysteresis and emergency temperature). Each saved curve shows a small preview; **Apply** switches the global curve to it straight away, so every fan on Global Curve follows it, the same as editing the curve by hand. The saved curve the global curve still matches is marked **Active**. Saved curves can be updated with the current curve, renamed in place, or deleted; replacing or deleting one asks first. Saved curves are kept in your settings and included in settings Export/Import; settings from older versions load unchanged.
 - **Controls and Saved Curves can be minimized**, like Curve Studio: the arrow button at the right of each card's header folds it down to its title and expands it again.
+- **Thermaltake PSU sensors keep working alongside SiR RGB Commander.** Both apps talk to the PSU over the same USB link, and Windows passes each app's replies to the other. SiR used to treat a reply meant for the RGB app as a PSU error and lose its PSU readings; it now skips replies that don't answer its own request (for up to 0.8 s) and keeps reading.
 
 ### 2.0.10
 

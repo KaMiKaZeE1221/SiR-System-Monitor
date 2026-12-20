@@ -298,11 +298,19 @@ namespace SiR.SensorHost
             output[2] = second;
             _stream.Write(output);
 
+            // Other apps (e.g. SiR RGB Commander streaming fan colours) share this HID link, and Windows hands
+            // their replies to every open handle. Skip reports that don't answer this command instead of failing.
             byte[] input = new byte[_inputReportLength];
-            int bytesRead = _stream.Read(input);
-            int commandOffset = bytesRead >= 2 && input[0] == first && input[1] == second
-                ? 0
-                : (bytesRead >= 3 && input[1] == first && input[2] == second ? 1 : -1);
+            int bytesRead = 0;
+            int commandOffset = -1;
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(800);
+            for (int attempt = 0; attempt < 32 && commandOffset < 0 && DateTime.UtcNow < deadline; attempt++)
+            {
+                bytesRead = _stream.Read(input);
+                commandOffset = bytesRead >= 2 && input[0] == first && input[1] == second
+                    ? 0
+                    : (bytesRead >= 3 && input[1] == first && input[2] == second ? 1 : -1);
+            }
             if (commandOffset < 0)
                 throw new InvalidDataException("Unexpected Thermaltake PSU response.");
 
