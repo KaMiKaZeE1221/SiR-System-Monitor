@@ -180,9 +180,97 @@ impl NativeMonitorApp {
             Some(Dialog::FanGuide) => self.setup_guide(ctx, true),
             Some(Dialog::ImportSettings) => self.import_dialog(ctx),
             Some(Dialog::EnhancedConfirm) => self.enhanced_confirm_dialog(ctx),
+            Some(Dialog::CurvePresetConfirm) => self.curve_preset_confirm_dialog(ctx),
             _ => {}
         }
         self.rename_dialog(ctx);
+    }
+
+    /// Confirms replacing or deleting a saved fan curve (Fan Control → Saved Curves).
+    fn curve_preset_confirm_dialog(&mut self, ctx: &egui::Context) {
+        let Some(pending) = self.curve_preset_confirm.clone() else {
+            self.dialog = None;
+            return;
+        };
+        let theme = self.theme.clone();
+        let width = (ctx.content_rect().width() - 80.0).min(520.0);
+        let (glyph, title, body, confirm, kind) = match &pending {
+            crate::CurvePresetConfirm::Overwrite(name) => (
+                icon::ARROW_REPEAT,
+                "Replace saved curve?",
+                format!(
+                    "The saved curve \"{name}\" will be replaced with the current global curve (points, temperature sources, safe minimum, hysteresis and emergency temperature). Its old settings can't be brought back."
+                ),
+                "Replace",
+                crate::kit::ButtonKind::Primary,
+            ),
+            crate::CurvePresetConfirm::Delete(name) => (
+                icon::TRASH3,
+                "Delete saved curve?",
+                format!(
+                    "The saved curve \"{name}\" will be deleted. The global curve your fans are using now is not changed."
+                ),
+                "Delete",
+                crate::kit::ButtonKind::Danger,
+            ),
+        };
+        let mut choice = None;
+        let response = crate::motion::modal(ctx, egui::Id::unique("curve-preset-confirm"), &theme.motion, self.modal_frame(), Color32::from_black_alpha(150), |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if self.dialog_header(ui, Some(glyph), title, None, width) {
+                choice = Some(false);
+            }
+            egui::Frame::new().inner_margin(egui::Margin::same(16)).show(ui, |ui| {
+                ui.set_width(width - 32.0);
+                ui.add(egui::Label::new(RichText::new(body).font(Theme::fixed_semibold(15.0)).color(theme.text)).wrap());
+            });
+            let y = ui.cursor().top();
+            let rect = ui.max_rect();
+            ui.painter().line_segment([Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)], Stroke::new(1.0, theme.button_border));
+            egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 16, top: 12, bottom: 14 }).show(ui, |ui| {
+                ui.set_width(width - 32.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if crate::kit::button_auto(ui, &theme, confirm, kind).clicked() {
+                        choice = Some(true);
+                    }
+                    if crate::kit::button_auto(ui, &theme, "Cancel", crate::kit::ButtonKind::Normal).clicked() {
+                        choice = Some(false);
+                    }
+                });
+            });
+        });
+        if response.should_close() && choice.is_none() {
+            choice = Some(false);
+        }
+        let Some(accepted) = choice else { return };
+        self.dialog = None;
+        self.curve_preset_confirm = None;
+        if !accepted {
+            return;
+        }
+        match pending {
+            crate::CurvePresetConfirm::Overwrite(name) => {
+                match self.settings.fan_control.save_curve_preset(&name) {
+                    Ok((saved, _)) => {
+                        self.curve_preset_name.clear();
+                        self.mark_dirty();
+                        self.notify(format!("Saved curve {saved} updated with the current global curve."));
+                    }
+                    Err(error) => self.notify_error(error),
+                }
+            }
+            crate::CurvePresetConfirm::Delete(name) => {
+                if self.settings.fan_control.delete_curve_preset(&name) {
+                    if self.curve_preset_rename.as_ref().is_some_and(|(renaming, _)| *renaming == name) {
+                        self.curve_preset_rename = None;
+                    }
+                    self.mark_dirty();
+                    self.notify(format!("Saved curve {name} deleted."));
+                }
+            }
+        }
     }
 
     /// `#enhancedSensorsConfirmModal`.

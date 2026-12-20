@@ -406,6 +406,14 @@ enum Dialog {
     FanGuide,
     ImportSettings,
     EnhancedConfirm,
+    CurvePresetConfirm,
+}
+
+/// A Saved Curves change that replaces or removes a saved curve, so it is confirmed first.
+#[derive(Clone, Debug, PartialEq)]
+enum CurvePresetConfirm {
+    Overwrite(String),
+    Delete(String),
 }
 
 enum UiEvent {
@@ -514,6 +522,12 @@ struct NativeMonitorApp {
     curve_target: String,
     curve_collapsed: bool,
     dragging_point: Option<usize>,
+    /// Name box of the Saved Curves card.
+    curve_preset_name: String,
+    /// Saved curve being renamed in place: (current name, edit buffer).
+    curve_preset_rename: Option<(String, String)>,
+    /// Overwrite or delete waiting for the user's confirmation.
+    curve_preset_confirm: Option<CurvePresetConfirm>,
 
     // Dialogs
     diagnostics_list: Vec<Value>,
@@ -683,6 +697,9 @@ impl NativeMonitorApp {
             curve_target: String::new(),
             curve_collapsed: false,
             dragging_point: None,
+            curve_preset_name: String::new(),
+            curve_preset_rename: None,
+            curve_preset_confirm: None,
             diagnostics_list: diagnostics::list().as_array().cloned().unwrap_or_default(),
             diagnostics_output: String::new(),
             diagnostics_busy: 0,
@@ -723,6 +740,10 @@ impl NativeMonitorApp {
                 Ok("fan") => {
                     app.view = View::FanControl;
                     app.dialog = Some(Dialog::FanGuide);
+                }
+                Ok("fan-presets") => {
+                    app.view = View::FanControl;
+                    app.dialog = None;
                 }
                 Ok("alerts") => {
                     app.dialog = None;

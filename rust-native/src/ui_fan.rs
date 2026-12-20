@@ -104,6 +104,8 @@ impl NativeMonitorApp {
             ui.add_space(6.0);
             changed |= self.fan_controls_card(ui, &theme, &fans, width);
             ui.add_space(14.0);
+            changed |= self.saved_curves_card(ui, &theme, width);
+            ui.add_space(14.0);
             changed |= self.curve_studio(ui, &theme, &fans, width);
             ui.add_space(10.0);
             ui.horizontal_top(|ui| {
@@ -547,6 +549,286 @@ impl NativeMonitorApp {
             self.curve_target = target;
         }
         changed
+    }
+
+    /// "Saved Curves": named copies of the global curve that can be applied in one click.
+    fn saved_curves_card(&mut self, ui: &mut Ui, theme: &Theme, width: f32) -> bool {
+        let mut changed = false;
+        let mut action = None;
+        let presets = self.settings.fan_control.curve_presets.clone();
+        let active = self
+            .settings
+            .fan_control
+            .active_curve_preset()
+            .map(str::to_owned);
+        card_frame(theme).show(ui, |ui| {
+            ui.set_width(width - 34.0);
+            ui.horizontal(|ui| {
+                theme::icon_box(ui, theme, icon::BOOKMARKS_FILL, 34.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.label(RichText::new("Saved Curves").font(Theme::fixed_bold(18.0)).color(theme.text));
+                    ui.label(
+                        RichText::new("Save the global curve under a name, then switch every Global Curve fan to it in one click.")
+                            .font(Theme::fixed_semibold(12.5))
+                            .color(theme.text),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    theme::chip(ui, theme, &format!("{} saved", presets.len()), 12.0);
+                    if !presets.is_empty() {
+                        let status = match &active {
+                            Some(name) => format!("Active: {name}"),
+                            None => "Current curve not saved".to_owned(),
+                        };
+                        theme::chip(ui, theme, &status, 12.0);
+                    }
+                });
+            });
+            ui.add_space(10.0);
+
+            // Name box + save button.
+            let button_width = 230.0;
+            let row_width = ui.available_width();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let field = crate::kit::text_input(
+                    ui,
+                    theme,
+                    &mut self.curve_preset_name,
+                    "Curve name (e.g. Quiet, Gaming, Full Load)",
+                    (row_width - button_width - 10.0).max(160.0),
+                );
+                let enter = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                let clicked = theme::wide_button(ui, theme, icon::PLUS, "Save current curve", true, button_width)
+                    .on_hover_text("Saves the global curve: points, temperature sources, safe minimum, hysteresis and emergency temperature.")
+                    .clicked();
+                if clicked || enter {
+                    action = Some(PresetAction::Save(self.curve_preset_name.clone()));
+                }
+            });
+            ui.add_space(10.0);
+
+            if presets.is_empty() {
+                theme::hint(
+                    ui,
+                    theme,
+                    "No saved curves yet. Shape the global curve in Curve Studio below, type a name and press Save current curve.",
+                );
+                return;
+            }
+            let gap = 12.0;
+            let available = ui.available_width();
+            let columns = (((available + gap) / (260.0 + gap)).floor() as usize).clamp(1, 8);
+            let tile_width = (available - gap * (columns - 1) as f32) / columns as f32;
+            for row in presets.chunks(columns) {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for preset in row {
+                        let is_active = active.as_deref() == Some(preset.name.as_str());
+                        ui.allocate_ui_with_layout(Vec2::new(tile_width, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                            if let Some(chosen) = self.curve_preset_tile(ui, theme, preset, is_active, tile_width) {
+                                action = Some(chosen);
+                            }
+                        });
+                    }
+                });
+                ui.add_space(gap);
+            }
+            theme::hint(
+                ui,
+                theme,
+                "Applying a saved curve replaces the global curve straight away, the same as editing it by hand. Fans on Custom, Manual or BIOS control are not changed.",
+            );
+        });
+
+        match action {
+            Some(PresetAction::Save(name)) => {
+                if name.trim().is_empty() {
+                    self.notify_error("Type a name for the curve first.");
+                } else if let Some(index) = self.settings.fan_control.curve_preset_index(&name) {
+                    let existing = self.settings.fan_control.curve_presets[index].name.clone();
+                    self.curve_preset_confirm = Some(crate::CurvePresetConfirm::Overwrite(existing));
+                    self.dialog = Some(crate::Dialog::CurvePresetConfirm);
+                } else {
+                    match self.settings.fan_control.save_curve_preset(&name) {
+                        Ok((saved, _)) => {
+                            self.curve_preset_name.clear();
+                            changed = true;
+                            self.notify(format!("Global curve saved as {saved}."));
+                        }
+                        Err(error) => self.notify_error(error),
+                    }
+                }
+            }
+            Some(PresetAction::Apply(name)) => {
+                if self.settings.fan_control.apply_curve_preset(&name) {
+                    // Show the global curve in Curve Studio so the change is visible.
+                    self.curve_target.clear();
+                    changed = true;
+                    let assigned = self
+                        .settings
+                        .fan_control
+                        .channels
+                        .values()
+                        .filter(|channel| channel.assignment == FanAssignment::Global)
+                        .count();
+                    let note = if !self.settings.fan_control.enabled {
+                        " Guarded fan control is off, so fans stay on BIOS until it is enabled.".to_owned()
+                    } else if assigned == 0 {
+                        " No fan is assigned to Global Curve yet.".to_owned()
+                    } else {
+                        format!(" Now driving {assigned} fan{}.", if assigned == 1 { "" } else { "s" })
+                    };
+                    self.notify(format!("Saved curve {name} applied to the global curve.{note}"));
+                }
+            }
+            Some(PresetAction::Update(name)) => {
+                self.curve_preset_confirm = Some(crate::CurvePresetConfirm::Overwrite(name));
+                self.dialog = Some(crate::Dialog::CurvePresetConfirm);
+            }
+            Some(PresetAction::Delete(name)) => {
+                self.curve_preset_confirm = Some(crate::CurvePresetConfirm::Delete(name));
+                self.dialog = Some(crate::Dialog::CurvePresetConfirm);
+            }
+            Some(PresetAction::StartRename(name)) => {
+                ui.data_mut(|data| data.insert_temp(egui::Id::unique("curve-preset-rename-focus"), true));
+                self.curve_preset_rename = Some((name.clone(), name));
+            }
+            Some(PresetAction::CancelRename) => self.curve_preset_rename = None,
+            Some(PresetAction::Rename(from, to)) => {
+                match self.settings.fan_control.rename_curve_preset(&from, &to) {
+                    Ok(renamed) => {
+                        self.curve_preset_rename = None;
+                        if renamed != from {
+                            changed = true;
+                            self.notify(format!("Saved curve {from} renamed to {renamed}."));
+                        }
+                    }
+                    Err(error) => self.notify_error(error),
+                }
+            }
+            None => {}
+        }
+        changed
+    }
+
+    fn curve_preset_tile(
+        &mut self,
+        ui: &mut Ui,
+        theme: &Theme,
+        preset: &crate::config::FanCurvePreset,
+        active: bool,
+        width: f32,
+    ) -> Option<PresetAction> {
+        let mut action = None;
+        egui::Frame::new()
+            .fill(if theme.dark { Color32::from_rgb(0x12, 0x12, 0x12) } else { theme.panel_row })
+            .stroke(if active {
+                Stroke::new(1.5, theme.accent.gamma_multiply(0.85))
+            } else {
+                Stroke::new(1.0, theme.button_border)
+            })
+            .corner_radius(8)
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                let inner = width - 22.0;
+                ui.set_width(inner);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                let renaming = self
+                    .curve_preset_rename
+                    .as_ref()
+                    .is_some_and(|(name, _)| *name == preset.name);
+                if renaming {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        let mut buffer = self.curve_preset_rename.as_ref().map(|(_, buffer)| buffer.clone()).unwrap_or_default();
+                        let field = crate::kit::text_input(ui, theme, &mut buffer, "New name", inner - 2.0 * 30.0 - 10.0);
+                        // Focus the box once, when Rename was pressed.
+                        let focus_key = egui::Id::unique("curve-preset-rename-focus");
+                        if ui.data_mut(|data| data.remove_temp::<bool>(focus_key)).unwrap_or(false) {
+                            field.request_focus();
+                        }
+                        let enter = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                        let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
+                        if let Some((_, stored)) = self.curve_preset_rename.as_mut() {
+                            *stored = buffer.clone();
+                        }
+                        let save = theme::glyph_button(ui, theme, icon::CHECK_LG, 30.0).on_hover_text("Save name").clicked();
+                        let cancel = theme::glyph_button(ui, theme, icon::X_LG, 30.0).on_hover_text("Cancel").clicked();
+                        if save || enter {
+                            action = Some(PresetAction::Rename(preset.name.clone(), buffer));
+                        } else if cancel || escape {
+                            action = Some(PresetAction::CancelRename);
+                        }
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(icon::BEZIER2).font(Theme::fixed_icon(15.0)).color(theme.accent_light));
+                        ui.add(
+                            egui::Label::new(RichText::new(&preset.name).font(Theme::fixed_bold(15.0)).color(theme.text))
+                                .truncate(),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if active {
+                                theme::chip(ui, theme, "Active", 10.5);
+                            }
+                        });
+                    });
+                }
+                curve_preview(ui, theme, &preset.curve, inner, active);
+                let curve = &preset.curve;
+                let source = |id: &str| {
+                    // Live sensor, else the cached catalog (sensors not read right now).
+                    self.snapshot
+                        .sensor(id)
+                        .or_else(|| self.sensor_catalog.iter().find(|sensor| sensor.id == id))
+                        .map(|sensor| self.display_name(sensor).to_owned())
+                        .unwrap_or_else(|| if id.is_empty() { "No temperature source".to_owned() } else { id.to_owned() })
+                };
+                let mut sources = source(&curve.primary_sensor_id);
+                if curve.average {
+                    sources = format!("Average of {sources} + {}", source(&curve.secondary_sensor_id));
+                }
+                ui.add(
+                    egui::Label::new(RichText::new(sources).font(Theme::fixed_semibold(11.5)).color(theme.text)).truncate(),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "{} points · min {:.0}% · hysteresis {:.1}\u{a0}°C · emergency\u{a0}{:.0}\u{a0}°C",
+                        curve.points.len(),
+                        curve.minimum_percent,
+                        curve.hysteresis,
+                        curve.emergency_temperature
+                    ))
+                    .font(Theme::fixed_semibold(11.0))
+                    .color(theme.muted),
+                );
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let glyphs = 3.0 * 30.0 + 3.0 * 6.0;
+                    let label = if active { "Applied" } else { "Apply" };
+                    if theme::wide_button(ui, theme, icon::CHECK2_CIRCLE, label, true, (inner - glyphs).max(80.0))
+                        .on_hover_text("Replace the global curve with this saved curve")
+                        .clicked()
+                    {
+                        action = Some(PresetAction::Apply(preset.name.clone()));
+                    }
+                    if theme::glyph_button(ui, theme, icon::ARROW_REPEAT, 30.0)
+                        .on_hover_text("Update: overwrite this saved curve with the current global curve")
+                        .clicked()
+                    {
+                        action = Some(PresetAction::Update(preset.name.clone()));
+                    }
+                    if theme::glyph_button(ui, theme, icon::PENCIL, 30.0).on_hover_text("Rename").clicked() {
+                        action = Some(PresetAction::StartRename(preset.name.clone()));
+                    }
+                    if theme::glyph_button(ui, theme, icon::TRASH3, 30.0).on_hover_text("Delete").clicked() {
+                        action = Some(PresetAction::Delete(preset.name.clone()));
+                    }
+                });
+            });
+        action
     }
 
     fn temperature_options(&self) -> Vec<(String, String)> {
@@ -1077,6 +1359,56 @@ impl NativeMonitorApp {
             self.notify("Global curve assigned to every writable fan.");
         }
         changed
+    }
+}
+
+enum PresetAction {
+    Save(String),
+    Apply(String),
+    Update(String),
+    Delete(String),
+    StartRename(String),
+    Rename(String, String),
+    CancelRename,
+}
+
+/// Small read-only drawing of a saved curve (same axes as Curve Studio: 0-110 °C, 20-100%).
+fn curve_preview(ui: &mut Ui, theme: &Theme, curve: &FanCurve, width: f32, active: bool) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 64.0), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let painter = ui.painter_at(rect);
+    painter.rect(rect, 6.0, theme.input, Stroke::new(1.0, theme.button_border), StrokeKind::Inside);
+    let plot = rect.shrink2(Vec2::new(8.0, 7.0));
+    let max_temperature = curve.points.iter().map(|point| point.temperature).fold(110.0, f64::max);
+    let to_screen = |temperature: f64, percent: f64| {
+        Pos2::new(
+            plot.left() + (temperature / max_temperature) as f32 * plot.width(),
+            plot.bottom() - ((percent - 20.0) / 80.0) as f32 * plot.height(),
+        )
+    };
+    let grid = Stroke::new(1.0, if theme.dark { Color32::from_rgb(0x26, 0x26, 0x26) } else { theme.outline });
+    for percent in [40.0, 60.0, 80.0] {
+        let y = to_screen(0.0, percent).y;
+        painter.line_segment([Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)], grid);
+    }
+    // Flat before the first point and after the last, as the curve evaluates.
+    let mut points = Vec::with_capacity(curve.points.len() + 2);
+    if let Some(first) = curve.points.first() {
+        points.push(to_screen(0.0, first.percent));
+    }
+    points.extend(curve.points.iter().map(|point| to_screen(point.temperature, point.percent)));
+    if let Some(last) = curve.points.last() {
+        points.push(to_screen(max_temperature, last.percent));
+    }
+    let color = if active { theme.accent_light } else { theme.accent_light.gamma_multiply(0.75) };
+    if theme.glow && active {
+        painter.add(egui::Shape::line(points.clone(), Stroke::new(7.0, theme.accent.gamma_multiply(0.2))));
+    }
+    painter.add(egui::Shape::line(points, Stroke::new(2.5, color)));
+    for point in &curve.points {
+        painter.circle_filled(to_screen(point.temperature, point.percent), 3.0, color);
     }
 }
 

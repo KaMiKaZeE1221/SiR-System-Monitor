@@ -431,9 +431,122 @@ pub struct FanControlSettings {
     pub low_rpm_safety: bool,
     pub global: FanCurve,
     pub channels: BTreeMap<String, FanChannel>,
+    /// Saved global curves ("Saved Curves" on the Fan Control tab), in the order they were saved.
+    pub curve_presets: Vec<FanCurvePreset>,
+}
+
+/// A named copy of the global curve: points, temperature sources, safe minimum,
+/// hysteresis and emergency temperature.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FanCurvePreset {
+    pub name: String,
+    pub curve: FanCurve,
+}
+
+pub const CURVE_PRESET_NAME_MAX: usize = 48;
+
+fn preset_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > CURVE_PRESET_NAME_MAX {
+        return Err(format!(
+            "Curve names must be between 1 and {CURVE_PRESET_NAME_MAX} characters."
+        ));
+    }
+    Ok(name.to_owned())
 }
 
 impl FanControlSettings {
+    /// Index of the saved curve with this name (names compare without case).
+    pub fn curve_preset_index(&self, name: &str) -> Option<usize> {
+        let name = name.trim();
+        self.curve_presets
+            .iter()
+            .position(|preset| preset.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Saves the current global curve under `name`, replacing a saved curve with the
+    /// same name. Returns the stored name and whether an existing curve was replaced.
+    pub fn save_curve_preset(&mut self, name: &str) -> Result<(String, bool), String> {
+        let name = preset_name(name)?;
+        let mut curve = self.global.clone();
+        curve.normalize();
+        let preset = FanCurvePreset {
+            name: name.clone(),
+            curve,
+        };
+        if let Some(index) = self.curve_preset_index(&name) {
+            self.curve_presets[index] = preset;
+            Ok((name, true))
+        } else {
+            self.curve_presets.push(preset);
+            Ok((name, false))
+        }
+    }
+
+    /// Replaces the global curve with a saved one. Returns false if no curve has that name.
+    pub fn apply_curve_preset(&mut self, name: &str) -> bool {
+        let Some(index) = self.curve_preset_index(name) else {
+            return false;
+        };
+        self.global = self.curve_presets[index].curve.clone();
+        self.global.normalize();
+        true
+    }
+
+    pub fn rename_curve_preset(&mut self, from: &str, to: &str) -> Result<String, String> {
+        let to = preset_name(to)?;
+        let index = self
+            .curve_preset_index(from)
+            .ok_or("That saved curve no longer exists.")?;
+        if self
+            .curve_preset_index(&to)
+            .is_some_and(|other| other != index)
+        {
+            return Err(format!("A saved curve named {to} already exists."));
+        }
+        self.curve_presets[index].name = to.clone();
+        Ok(to)
+    }
+
+    pub fn delete_curve_preset(&mut self, name: &str) -> bool {
+        match self.curve_preset_index(name) {
+            Some(index) => {
+                self.curve_presets.remove(index);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The saved curve the global curve still matches exactly, if any.
+    pub fn active_curve_preset(&self) -> Option<&str> {
+        self.curve_presets
+            .iter()
+            .find(|preset| preset.curve == self.global)
+            .map(|preset| preset.name.as_str())
+    }
+
+    /// Cleans saved curves read from disk or an import: valid ranges, trimmed unique names.
+    pub fn normalize_curve_presets(&mut self) {
+        let mut kept: Vec<FanCurvePreset> = Vec::new();
+        for mut preset in std::mem::take(&mut self.curve_presets) {
+            let Ok(name) = preset_name(&preset.name) else {
+                continue;
+            };
+            if kept
+                .iter()
+                .any(|other| other.name.eq_ignore_ascii_case(&name))
+            {
+                continue;
+            }
+            preset.name = name;
+            preset.curve.normalize();
+            kept.push(preset);
+        }
+        self.curve_presets = kept;
+    }
+
     /// Builds the request object understood by `SiR.SensorHost`. The host clamps
     /// every value again and restores BIOS control on any fault.
     pub fn to_host_request(&self) -> Value {
@@ -752,6 +865,7 @@ impl Settings {
             profile.normalize();
         }
         self.fan_control.global.normalize();
+        self.fan_control.normalize_curve_presets();
         for channel in self.fan_control.channels.values_mut() {
             channel.curve.normalize();
             channel.manual_percent = channel.manual_percent.clamp(20.0, 100.0);
@@ -984,5 +1098,124 @@ mod tests {
         assert_eq!(request["channels"][0]["mode"], "curve");
         assert_eq!(request["channels"][0]["primarySensorId"], "cpu-temp");
         assert_eq!(request["channels"][0]["offsetPercent"], 10.0);
+    }
+
+    fn quiet_curve() -> FanCurve {
+        FanCurve {
+            primary_sensor_id: "cpu-temp".into(),
+            secondary_sensor_id: "gpu-temp".into(),
+            average: true,
+            points: vec![
+                FanCurvePoint { temperature: 40.0, percent: 25.0 },
+                FanCurvePoint { temperature: 80.0, percent: 90.0 },
+            ],
+            minimum_percent: 25.0,
+            hysteresis: 4.0,
+            emergency_temperature: 95.0,
+        }
+    }
+
+    #[test]
+    fn curve_presets_save_apply_rename_delete() {
+        let mut fan = FanControlSettings::default();
+        assert!(fan.save_curve_preset("   ").is_err());
+        assert!(fan.save_curve_preset(&"x".repeat(CURVE_PRESET_NAME_MAX + 1)).is_err());
+
+        // Save: default curve as "Balanced", then a quiet curve.
+        assert_eq!(fan.save_curve_preset(" Balanced ").unwrap(), ("Balanced".into(), false));
+        assert_eq!(fan.active_curve_preset(), Some("Balanced"));
+        fan.global = quiet_curve();
+        assert_eq!(fan.active_curve_preset(), None);
+        assert_eq!(fan.save_curve_preset("Quiet").unwrap(), ("Quiet".into(), false));
+        assert_eq!(fan.active_curve_preset(), Some("Quiet"));
+        assert_eq!(fan.curve_presets.len(), 2);
+
+        // Apply replaces every global curve option and reaches the host request.
+        assert!(fan.apply_curve_preset("balanced"));
+        assert_eq!(fan.global, FanCurve::default());
+        assert_eq!(fan.active_curve_preset(), Some("Balanced"));
+        assert!(fan.apply_curve_preset("Quiet"));
+        assert_eq!(fan.global, quiet_curve());
+        fan.channels.insert(
+            "c0".into(),
+            FanChannel { assignment: FanAssignment::Global, ..FanChannel::default() },
+        );
+        let request = fan.to_host_request();
+        assert_eq!(request["channels"][0]["hysteresis"], 4.0);
+        assert_eq!(request["channels"][0]["sensorMode"], "average");
+        assert_eq!(request["channels"][0]["curvePoints"][0]["percent"], 25.0);
+        assert!(!fan.apply_curve_preset("Missing"));
+
+        // Saving under an existing name (any case) overwrites it in place.
+        fan.global.hysteresis = 1.0;
+        assert_eq!(fan.save_curve_preset("QUIET").unwrap(), ("QUIET".into(), true));
+        assert_eq!(fan.curve_presets.len(), 2);
+        assert_eq!(fan.curve_presets[1].curve.hysteresis, 1.0);
+
+        // Rename: refuses a name already used by another curve, allows a case change.
+        assert!(fan.rename_curve_preset("QUIET", "balanced").is_err());
+        assert_eq!(fan.rename_curve_preset("QUIET", "Silent").unwrap(), "Silent");
+        assert_eq!(fan.rename_curve_preset("Silent", "silent").unwrap(), "silent");
+        assert!(fan.rename_curve_preset("Missing", "Other").is_err());
+        assert_eq!(fan.active_curve_preset(), Some("silent"));
+
+        // Delete.
+        assert!(fan.delete_curve_preset("SILENT"));
+        assert!(!fan.delete_curve_preset("silent"));
+        assert_eq!(fan.curve_presets.len(), 1);
+        assert_eq!(fan.active_curve_preset(), None);
+    }
+
+    #[test]
+    fn old_settings_without_curve_presets_still_load() {
+        let directory = std::env::temp_dir()
+            .join(format!("sir-native-presets-test-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("settings.json");
+        // A 2.0.10 settings file: fan_control has no curve_presets key.
+        fs::write(
+            &path,
+            r#"{"format_version":2,"enhanced_sensors":true,"fan_control":{"enabled":true,"low_rpm_safety":false,
+               "global":{"primary_sensor_id":"cpu-temp","points":[{"temperature":35,"percent":30},{"temperature":75,"percent":80}],
+               "hysteresis":3},"channels":{}}}"#,
+        )
+        .unwrap();
+        let settings = Settings::load(&path);
+        assert!(settings.enhanced_sensors);
+        assert!(settings.fan_control.enabled);
+        assert_eq!(settings.fan_control.global.primary_sensor_id, "cpu-temp");
+        assert_eq!(settings.fan_control.global.hysteresis, 3.0);
+        assert!(settings.fan_control.curve_presets.is_empty());
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn curve_presets_round_trip_through_export_and_are_cleaned() {
+        let directory = std::env::temp_dir()
+            .join(format!("sir-native-presets-export-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let mut settings = Settings::default();
+        settings.fan_control.global = quiet_curve();
+        settings.fan_control.save_curve_preset("Quiet").unwrap();
+        settings.fan_control.global = FanCurve::default();
+        settings.fan_control.save_curve_preset("Balanced").unwrap();
+        let path = directory.join("export.json");
+        settings.export_all(&path).unwrap();
+        let imported = Settings::read_export(&path).unwrap();
+        assert_eq!(imported.fan_control.curve_presets, settings.fan_control.curve_presets);
+        assert_eq!(imported.fan_control.active_curve_preset(), Some("Balanced"));
+
+        // Hand-edited files: blank and duplicate names are dropped, values clamped.
+        let mut messy = Settings::default();
+        messy.fan_control.curve_presets = vec![
+            FanCurvePreset { name: " Loud ".into(), curve: FanCurve { hysteresis: 50.0, ..FanCurve::default() } },
+            FanCurvePreset { name: "loud".into(), curve: FanCurve::default() },
+            FanCurvePreset { name: "  ".into(), curve: FanCurve::default() },
+        ];
+        messy.normalize();
+        assert_eq!(messy.fan_control.curve_presets.len(), 1);
+        assert_eq!(messy.fan_control.curve_presets[0].name, "Loud");
+        assert_eq!(messy.fan_control.curve_presets[0].curve.hysteresis, 10.0);
+        let _ = fs::remove_dir_all(directory);
     }
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.11 - 2026-12-20
+
+- **Saved fan curves.** Fan Control has a new **Saved Curves** card, between Controls and Curve Studio. Type a name and press **Save current curve** to keep the global curve (its points, temperature sources, safe minimum, hysteresis and emergency temperature). Each saved curve shows a small preview; **Apply** switches the global curve to it straight away, so every fan on Global Curve follows it, the same as editing the curve by hand. The saved curve the global curve still matches is marked **Active**. Saved curves can be updated with the current curve, renamed in place, or deleted; replacing or deleting one asks first. Saved curves are kept in your settings and included in settings Export/Import; settings from older versions load unchanged.
+
 ## 2.0.10 - 2026-12-20
 
 - **Disable hardware acceleration now works, and uses almost no GPU memory.** The switch (Settings → App Behavior → Performance) used to stop SiR from opening. It now draws SiR on the processor with Windows' built-in software renderer: about 1 MB of GPU memory instead of about 100 MB, for roughly 2-3% CPU while the window is open and none while it is in the tray. The overlay is drawn with a solid background in this mode. If software rendering cannot start, SiR switches back to OpenGL by itself.
