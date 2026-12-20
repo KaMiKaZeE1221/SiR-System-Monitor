@@ -3,6 +3,7 @@
 ## 2.0.11 - 2026-12-20
 
 - **Saved fan curves.** Fan Control has a new **Saved Curves** card, between Controls and Curve Studio. Type a name and press **Save current curve** to keep the global curve (its points, temperature sources, safe minimum, hysteresis and emergency temperature). Each saved curve shows a small preview; **Apply** switches the global curve to it straight away, so every fan on Global Curve follows it, the same as editing the curve by hand. The saved curve the global curve still matches is marked **Active**. Saved curves can be updated with the current curve, renamed in place, or deleted; replacing or deleting one asks first. Saved curves are kept in your settings and included in settings Export/Import; settings from older versions load unchanged.
+- **Controls and Saved Curves can be minimized**, like Curve Studio: the arrow button at the right of each card's header folds it down to its title and expands it again.
 
 ## 2.0.10 - 2026-12-20
 

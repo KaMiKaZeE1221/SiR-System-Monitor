@@ -521,6 +521,8 @@ struct NativeMonitorApp {
     show_hidden_fans: bool,
     curve_target: String,
     curve_collapsed: bool,
+    controls_collapsed: bool,
+    saved_curves_collapsed: bool,
     dragging_point: Option<usize>,
     /// Name box of the Saved Curves card.
     curve_preset_name: String,
@@ -696,6 +698,8 @@ impl NativeMonitorApp {
             show_hidden_fans: false,
             curve_target: String::new(),
             curve_collapsed: false,
+            controls_collapsed: false,
+            saved_curves_collapsed: false,
             dragging_point: None,
             curve_preset_name: String::new(),
             curve_preset_rename: None,

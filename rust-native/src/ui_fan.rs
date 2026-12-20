@@ -219,6 +219,14 @@ impl NativeMonitorApp {
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // Collapses the fan cards, like Curve Studio's toggle.
+                    let chevron = if self.controls_collapsed { icon::CHEVRON_DOWN } else { icon::CHEVRON_UP };
+                    if theme::glyph_button(ui, theme, chevron, 32.0)
+                        .on_hover_text(if self.controls_collapsed { "Expand Controls" } else { "Minimize Controls" })
+                        .clicked()
+                    {
+                        self.controls_collapsed = !self.controls_collapsed;
+                    }
                     theme::chip(ui, theme, &format!("{}/{}", fans.len() - hidden_count, fans.len()), 12.0);
                     if hidden_count > 0 {
                         let label = if self.show_hidden_fans { "Hide hidden".to_owned() } else { format!("Show {hidden_count} hidden") };
@@ -228,6 +236,9 @@ impl NativeMonitorApp {
                     }
                 });
             });
+            if self.controls_collapsed {
+                return;
+            }
             ui.add_space(10.0);
             if fans.is_empty() {
                 theme::hint(
@@ -575,6 +586,13 @@ impl NativeMonitorApp {
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let chevron = if self.saved_curves_collapsed { icon::CHEVRON_DOWN } else { icon::CHEVRON_UP };
+                    if theme::glyph_button(ui, theme, chevron, 32.0)
+                        .on_hover_text(if self.saved_curves_collapsed { "Expand Saved Curves" } else { "Minimize Saved Curves" })
+                        .clicked()
+                    {
+                        self.saved_curves_collapsed = !self.saved_curves_collapsed;
+                    }
                     theme::chip(ui, theme, &format!("{} saved", presets.len()), 12.0);
                     if !presets.is_empty() {
                         let status = match &active {
@@ -585,6 +603,9 @@ impl NativeMonitorApp {
                     }
                 });
             });
+            if self.saved_curves_collapsed {
+                return;
+            }
             ui.add_space(10.0);
 
             // Name box + save button.
