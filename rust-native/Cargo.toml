@@ -1,6 +1,6 @@
 [package]
 name = "sir-system-monitor-native"
-version = "2.0.9"
+version = "2.0.10"
 description = "SiR System Monitor native Rust desktop application"
 authors = ["SiR_KaMiKaZeE"]
 edition = "2024"
@@ -11,7 +11,9 @@ name = "sir-system-monitor-native"
 path = "src/main.rs"
 
 [dependencies]
-eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence"] }
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wgpu_no_default_features"] }
+# Software rendering (Disable hardware acceleration) uses DirectX 12 WARP, which needs no GPU memory.
+wgpu = { version = "30", default-features = false, features = ["dx12", "std", "wgsl"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"

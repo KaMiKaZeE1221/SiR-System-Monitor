@@ -555,13 +555,16 @@ impl NativeMonitorApp {
                 // Everything stays live until the first snapshot tells us what exists.
                 active_sensor_ids: None,
             },
-            move || repaint.request_repaint(),
+            // A non-zero delay asks for one redraw; `request_repaint` always draws twice.
+            move || repaint.request_repaint_after(Duration::from_millis(1)),
         );
-        let ping_repaint = ctx.clone();
+        // Ping results are shown with the next sensor update (same interval) rather than
+        // waking the window on their own: every wake costs a redraw, and in software
+        // rendering each redraw costs real CPU time.
         let pinger = ping::Pinger::start(
             &settings.ping_host,
             Duration::from_millis(settings.refresh_interval_ms),
-            move || ping_repaint.request_repaint(),
+            || {},
         );
 
         let (event_sender, ui_events) = mpsc::channel();
@@ -1887,6 +1890,9 @@ fn create_tray(ctx: &egui::Context, sender: Sender<UiEvent>) -> Option<TrayHandl
     Some(TrayHandles { _icon: tray })
 }
 
+/// Whether this run draws with the software renderer (WARP) instead of OpenGL.
+pub(crate) static SOFTWARE_RENDERING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Versions of the bundled components, read once from their files.
 pub(crate) struct ComponentVersions {
     pub lhm: Option<String>,
@@ -2064,20 +2070,29 @@ fn run(
     if let Some(icon) = window_icon() {
         viewport = viewport.with_icon(icon);
     }
-    let options = eframe::NativeOptions {
+    SOFTWARE_RENDERING.store(software_rendering, std::sync::atomic::Ordering::Relaxed);
+    let mut options = eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Glow,
         persist_window: true,
-        glow_options: eframe::egui_glow::GlowConfiguration {
-            hardware_acceleration: if software_rendering {
-                eframe::egui_glow::HardwareAcceleration::Off
-            } else {
-                eframe::egui_glow::HardwareAcceleration::Preferred
-            },
-            ..Default::default()
-        },
         ..Default::default()
     };
+    if software_rendering {
+        // Windows has no software OpenGL that egui can use, so software rendering draws
+        // with Direct3D 12 on WARP (Microsoft Basic Render Driver): no GPU memory at all.
+        options.renderer = eframe::Renderer::Wgpu;
+        if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+            setup.instance_descriptor.backends = wgpu::Backends::DX12;
+            setup.native_adapter_selector = Some(Arc::new(|adapters: &[wgpu::Adapter], _surface: Option<&wgpu::Surface<'_>>| {
+                adapters
+                    .iter()
+                    .find(|adapter| adapter.get_info().device_type == wgpu::DeviceType::Cpu)
+                    .cloned()
+                    .ok_or_else(|| "The software renderer (WARP) is not available.".to_owned())
+            }));
+        }
+    }
+    let fallback_bridge = Arc::clone(&bridge);
     let result = eframe::run_native(
         "SiR System Monitor Native",
         options,
@@ -2094,9 +2109,24 @@ fn run(
     );
     // The window could not be created (or drawing failed) because the Remote Desktop
     // session was just left: come back as a windowless copy instead of staying closed.
-    if result.is_err() {
+    if let Err(error) = &result {
         thread::sleep(Duration::from_secs(2));
         if platform::remote_session::is_disconnected_now() {
+            relaunch_self();
+        } else if software_rendering {
+            // Software rendering could not start: switch hardware acceleration back on and
+            // start again, rather than leaving SiR unable to open.
+            fallback_bridge.write_system_log(
+                "ERROR",
+                "Main",
+                &format!("Software rendering failed to start ({error}); switching back to OpenGL."),
+            );
+            if let Ok(mut behavior) = fallback_bridge.invoke("app-behavior:get", Vec::new())
+                && let Some(object) = behavior.as_object_mut()
+            {
+                object.insert("disableGpuAcceleration".into(), Value::Bool(false));
+                let _ = fallback_bridge.invoke("app-behavior:set", vec![behavior]);
+            }
             relaunch_self();
         }
     }

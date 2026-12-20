@@ -3174,10 +3174,14 @@ impl NativeMonitorApp {
         kit::note(
             ui,
             theme,
-            if disabled {
-                "Hardware acceleration status: Disabled on next restart (software rendering)."
-            } else {
-                "Hardware acceleration status: Enabled (OpenGL)."
+            {
+                let running_software = crate::SOFTWARE_RENDERING.load(std::sync::atomic::Ordering::Relaxed);
+                match (running_software, disabled) {
+                    (false, false) => "Hardware acceleration status: Enabled (OpenGL).",
+                    (false, true) => "Hardware acceleration status: Software rendering after the next restart.",
+                    (true, true) => "Hardware acceleration status: Disabled (software rendering, no GPU memory used).",
+                    (true, false) => "Hardware acceleration status: OpenGL after the next restart.",
+                }
             },
         );
         let cache = crate::cache_directory();
@@ -3204,7 +3208,7 @@ impl NativeMonitorApp {
         kit::note(
             ui,
             theme,
-            "Disabling hardware acceleration is intended for GPU-driver or rendering compatibility problems and takes effect after restarting SiR. Clearing the cache removes regenerable sensor-catalog data only; profiles, layouts, sensor choices, and custom names are preserved.",
+            "Disabling hardware acceleration draws SiR on the processor instead of the graphics card, so it uses almost no GPU memory but more CPU while the window is open. Use it to save GPU memory or for GPU-driver problems; it takes effect after restarting SiR. Clearing the cache removes regenerable sensor-catalog data only; profiles, layouts, sensor choices, and custom names are preserved.",
         );
     }
 

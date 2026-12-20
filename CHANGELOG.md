@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.10 - 2026-12-20
+
+- **Disable hardware acceleration now works, and uses almost no GPU memory.** The switch (Settings → App Behavior → Performance) used to stop SiR from opening. It now draws SiR on the processor with Windows' built-in software renderer: about 1 MB of GPU memory instead of about 100 MB, for roughly 2-3% CPU while the window is open and none while it is in the tray. The overlay is drawn with a solid background in this mode. If software rendering cannot start, SiR switches back to OpenGL by itself.
+- **Fewer redraws.** Ping results now appear with the regular sensor update instead of redrawing the window separately, and each update draws once instead of twice, which halves how often SiR redraws.
+
 ## 2.0.9 - 2026-12-20
 
 - **Tray icon clicks fixed.** A single left click on the tray icon no longer opens the menu; double-click opens SiR, and right click still shows the menu.

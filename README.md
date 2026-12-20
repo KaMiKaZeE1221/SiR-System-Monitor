@@ -2,7 +2,7 @@
   <h1>SiR System Monitor</h1>
   <p><strong>Real-time hardware monitoring for Windows, your desktop, your overlay, and your browser.</strong></p>
   <p>
-    <a href="https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest"><img alt="Version 2.0.9" src="https://img.shields.io/badge/version-2.0.9-f97316?style=for-the-badge"></a>
+    <a href="https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest"><img alt="Version 2.0.10" src="https://img.shields.io/badge/version-2.0.10-f97316?style=for-the-badge"></a>
     <a href="#requirements"><img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&amp;logo=windows"></a>
     <a href="./LICENSE.txt"><img alt="GNU GPL v3" src="https://img.shields.io/badge/license-GPL--3.0-3DA639?style=for-the-badge"></a>
   </p>
@@ -40,7 +40,12 @@ SiR draws its interface natively with the GPU instead of embedding a browser eng
 
 Sensor groups include **FPS, CPU, GPU, Memory, PSU, Fans, Network, Ping, Drives, App, and Other**. FPS, generated-FPS, and frame-time values appear when an enabled source provides them. Generated FPS requires the game or display driver to expose an explicit generated-frame type to the bundled PresentMon collector; unsupported paths are left at zero rather than estimated.
 
-## What's new in 2.0.9
+## What's new in 2.0.10
+
+- **Disable hardware acceleration now works, and uses almost no GPU memory.** The switch (Settings → App Behavior → Performance) used to stop SiR from opening. It now draws SiR on the processor with Windows' built-in software renderer: about 1 MB of GPU memory instead of about 100 MB, for roughly 2-3% CPU while the window is open and none while it is in the tray. The overlay is drawn with a solid background in this mode. If software rendering cannot start, SiR switches back to OpenGL by itself.
+- **Fewer redraws.** Ping results now appear with the regular sensor update instead of redrawing the window separately, and each update draws once instead of twice, which halves how often SiR redraws.
+
+### 2.0.9
 
 - **Tray icon clicks fixed.** A single left click on the tray icon no longer opens the menu; double-click opens SiR, and right click still shows the menu.
 
@@ -260,7 +265,7 @@ Open **Settings → App Behavior → App Updates** to:
 
 ## Performance controls
 
-Open **Settings → App Behavior → Performance** to see whether hardware acceleration is on. **Disable hardware acceleration** switches the interface from OpenGL to software rendering after a restart; use it only for GPU-driver or rendering problems. The same preference is retained in profiles and settings exports.
+Open **Settings → App Behavior → Performance** to see whether hardware acceleration is on. **Disable hardware acceleration** switches the interface from OpenGL to Windows' software renderer (WARP) after a restart. It cuts SiR's GPU memory from about 100 MB to about 1 MB, at the cost of roughly 2-3% CPU while the window is open (none while it is in the tray), and the overlay loses its see-through background. It also helps with GPU-driver or rendering problems. The same preference is retained in profiles and settings exports.
 
 **Clear App Cache** removes the regenerable sensor-catalog cache. It does not remove profiles, layouts, sensor selections, custom names, alerts, or other saved settings.
 
@@ -318,7 +323,7 @@ The native build draws its interface directly with the GPU instead of embedding 
 - Disable compatibility providers you are not actively using.
 - Reduce visible sensor groups or overlay entries if rendering is the bottleneck.
 - Use Built-in Sensors alone when low-level enhanced telemetry is not needed.
-- Check **App Behavior → Performance** for acceleration and cache status. Leave hardware acceleration enabled unless diagnosing a GPU-driver or rendering issue.
+- Check **App Behavior → Performance** for acceleration and cache status. Leave hardware acceleration enabled unless you need to save GPU memory or are diagnosing a GPU-driver or rendering issue.
 
 </details>
 
